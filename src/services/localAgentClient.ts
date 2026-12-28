@@ -1,8 +1,17 @@
 import type {
   AgentPermissions,
+  BatchEditOperation,
+  BatchEditResult,
+  BrowserConsoleError,
+  BrowserDomInspection,
+  BrowserTabInfo,
+  FileBackupEntry,
   LocalAgentStatus,
   LocalProcessInfo,
   LocalToolBridgeRequest,
+  PreviewProjectInfo,
+  TerminalSessionInfo,
+  WorkspaceFileEntry,
 } from '../types/novair';
 
 export interface LocalAgentHealth {
@@ -35,11 +44,20 @@ export interface LocalToolExecutionPayload {
 }
 
 export interface ProcessStreamEvent {
-  type: 'process_started' | 'process_output' | 'process_exit';
+  type: 'process_started' | 'process_output' | 'process_exit' | 'terminal_session_event';
   processId: string;
+  sessionId?: string;
   chunk?: string;
   stream?: 'stdout' | 'stderr';
-  info: LocalProcessInfo;
+  info?: LocalProcessInfo;
+  session?: TerminalSessionInfo;
+}
+
+export interface PreviewReloadEvent {
+  type: 'preview_reload';
+  id: string;
+  changedFile: string;
+  timestamp: string;
 }
 
 const DEFAULT_AGENT_URL = 'http://127.0.0.1:47719';
@@ -80,6 +98,7 @@ class LocalAgentClient {
 
   private readonly statusListeners = new Set<(status: LocalAgentStatus) => void>();
   private readonly processListeners = new Set<(evt: ProcessStreamEvent) => void>();
+  private readonly previewReloadListeners = new Set<(evt: PreviewReloadEvent) => void>();
 
   getStatus(): LocalAgentStatus {
     return this.status;
@@ -118,6 +137,13 @@ class LocalAgentClient {
     this.processListeners.add(listener);
     return () => {
       this.processListeners.delete(listener);
+    };
+  }
+
+  subscribePreviewReload(listener: (evt: PreviewReloadEvent) => void): () => void {
+    this.previewReloadListeners.add(listener);
+    return () => {
+      this.previewReloadListeners.delete(listener);
     };
   }
 
@@ -261,14 +287,47 @@ class LocalAgentClient {
           type?: string;
           status?: LocalAgentStatus;
           processId?: string;
+          sessionId?: string;
           chunk?: string;
           stream?: 'stdout' | 'stderr';
           info?: LocalProcessInfo;
+          session?: TerminalSessionInfo;
+          id?: string;
+          changedFile?: string;
+          timestamp?: string;
         };
 
         if ((data.type === 'auth_ok' || data.type === 'status_update' || data.type === 'pong') && data.status) {
           this.status = { ...data.status, connected: true, authenticated: true, error: null };
           this.emitStatus();
+          return;
+        }
+
+        if (data.type === 'preview_reload' && data.id && data.changedFile && data.timestamp) {
+          const reloadEvt: PreviewReloadEvent = {
+            type: 'preview_reload',
+            id: data.id,
+            changedFile: data.changedFile,
+            timestamp: data.timestamp,
+          };
+          for (const listener of this.previewReloadListeners) {
+            listener(reloadEvt);
+          }
+          return;
+        }
+
+        if (data.type === 'terminal_session_event' && data.session) {
+          const procEvent: ProcessStreamEvent = {
+            type: 'terminal_session_event',
+            processId: data.session.sessionId,
+            sessionId: data.session.sessionId,
+            chunk: data.chunk,
+            stream: data.stream,
+            session: data.session,
+          };
+          for (const listener of this.processListeners) {
+            listener(procEvent);
+          }
           return;
         }
 
@@ -364,6 +423,235 @@ class LocalAgentClient {
   async stopAgentService(): Promise<void> {
     await this.request('/agent/stop', { method: 'POST' }).catch(() => {});
     this.disconnect();
+  }
+
+  // --- Workspace Studio Direct Methods (when Local Agent is paired) ---
+  async getFileTree(relPath = '.', maxDepth = 4, baseDir?: string) {
+    const params = new URLSearchParams({ path: relPath, maxDepth: String(maxDepth) });
+    if (baseDir) params.set('baseDir', baseDir);
+    return this.request<{ root: string; entries: Array<WorkspaceFileEntry & { depth: number }> }>(
+      `/agent/files/tree?${params.toString()}`,
+    );
+  }
+
+  async readFile(relPath: string, baseDir?: string) {
+    const params = new URLSearchParams({ path: relPath });
+    if (baseDir) params.set('baseDir', baseDir);
+    return this.request<{ path: string; relativePath: string; content: string; truncated: boolean; sizeBytes: number }>(
+      `/agent/files/read?${params.toString()}`,
+    );
+  }
+
+  async searchFilesByName(pattern: string, baseDir?: string) {
+    const params = new URLSearchParams({ pattern });
+    if (baseDir) params.set('baseDir', baseDir);
+    return this.request<{ pattern: string; matches: WorkspaceFileEntry[] }>(
+      `/agent/files/search-names?${params.toString()}`,
+    );
+  }
+
+  async createFile(path: string, content: string, baseDir?: string) {
+    return this.request<{ path: string; relativePath: string; diffPreview: string }>('/agent/files/create', {
+      method: 'POST',
+      body: JSON.stringify({ path, content, baseDir }),
+    });
+  }
+
+  async createFolder(path: string, baseDir?: string) {
+    return this.request<{ createdDirectory: string; relativePath: string }>('/agent/files/mkdir', {
+      method: 'POST',
+      body: JSON.stringify({ path, baseDir }),
+    });
+  }
+
+  async editFile(path: string, content: string, search?: string, dryRun = false, baseDir?: string) {
+    return this.request<{ path: string; relativePath: string; diffPreview: string; backupPath?: string }>(
+      '/agent/files/edit',
+      { method: 'POST', body: JSON.stringify({ path, content, search, dryRun, baseDir }) },
+    );
+  }
+
+  async renamePath(from: string, to: string, baseDir?: string) {
+    return this.request<{ movedFrom: string; movedTo: string }>('/agent/files/rename', {
+      method: 'POST',
+      body: JSON.stringify({ from, to, baseDir }),
+    });
+  }
+
+  async deletePath(path: string, baseDir?: string) {
+    return this.request<{ deleted: string; backupPath: string | null }>('/agent/files/delete', {
+      method: 'POST',
+      body: JSON.stringify({ path, baseDir }),
+    });
+  }
+
+  async applyBatch(operations: BatchEditOperation[], reason?: string, baseDir?: string) {
+    return this.request<BatchEditResult>('/agent/files/batch', {
+      method: 'POST',
+      body: JSON.stringify({ operations, reason, baseDir }),
+    });
+  }
+
+  async rollbackTransaction(transactionId: string, baseDir?: string) {
+    return this.request<{ ok: boolean; transactionId: string; restoredFiles: string[] }>('/agent/files/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ transactionId, baseDir }),
+    });
+  }
+
+  async listBackups(baseDir?: string) {
+    const params = new URLSearchParams();
+    if (baseDir) params.set('baseDir', baseDir);
+    const qs = params.toString();
+    return this.request<{
+      backups: FileBackupEntry[];
+      transactions: Array<{ transactionId: string; createdAt: string; reason?: string; files: string[] }>;
+    }>(qs ? `/agent/files/backups?${qs}` : '/agent/files/backups');
+  }
+
+  async restoreBackup(backupId: string, baseDir?: string) {
+    return this.request<{ ok: boolean; restoredPath: string; backupId: string }>('/agent/files/restore', {
+      method: 'POST',
+      body: JSON.stringify({ backupId, baseDir }),
+    });
+  }
+
+  // Interactive Terminal Sessions
+  async listTerminalSessions() {
+    return this.request<{ sessions: Array<TerminalSessionInfo & { history: string[] }> }>('/agent/terminal/sessions');
+  }
+
+  async createTerminalSession(title?: string, cwd = '.') {
+    return this.request<{ ok: boolean; session: TerminalSessionInfo }>('/agent/terminal/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ title, cwd }),
+    });
+  }
+
+  async execInTerminalSession(sessionId: string, commandLine: string, background = false) {
+    return this.request<{ ok: boolean; session: TerminalSessionInfo; stdout: string; stderr: string }>(
+      `/agent/terminal/sessions/${encodeURIComponent(sessionId)}/exec`,
+      { method: 'POST', body: JSON.stringify({ commandLine, background }) },
+    );
+  }
+
+  async stopTerminalSession(sessionId: string) {
+    return this.request<{ ok: boolean; session: TerminalSessionInfo }>(
+      `/agent/terminal/sessions/${encodeURIComponent(sessionId)}/stop`,
+      { method: 'POST' },
+    );
+  }
+
+  async closeTerminalSession(sessionId: string) {
+    return this.request<{ ok: boolean }>(`/agent/terminal/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // Live Preview Engine
+  async listPreviews() {
+    return this.request<{
+      running: PreviewProjectInfo[];
+      folders: Array<{ name: string; relativePath: string; template: 'html' | 'react-vite' }>;
+    }>('/agent/preview/list');
+  }
+
+  async scaffoldPreview(input: { name: string; template: 'html' | 'react-vite'; title?: string }) {
+    return this.request<{ ok: boolean; projectName: string; relativePath: string; filesCreated: string[] }>(
+      '/agent/preview/scaffold',
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+  }
+
+  async startPreview(input: { projectPath: string; name?: string }) {
+    return this.request<{ ok: boolean; preview: PreviewProjectInfo }>('/agent/preview/start', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async stopPreview(id: string) {
+    return this.request<{ ok: boolean; preview: PreviewProjectInfo }>('/agent/preview/stop', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+  }
+
+  async restartPreview(id: string) {
+    return this.request<{ ok: boolean; preview: PreviewProjectInfo }>('/agent/preview/restart', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+  }
+
+  // Expanded Playwright Browser Controls
+  async browserOpen(url: string) {
+    return this.request<{ ok: boolean; url: string; title: string; snippet: string }>('/agent/browser/open', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  }
+
+  async browserInspect() {
+    return this.request<{ ok: boolean } & BrowserDomInspection>('/agent/browser/inspect');
+  }
+
+  async browserScreenshot() {
+    return this.request<{ ok: boolean; url: string; title: string; mimeType: string; base64: string }>(
+      '/agent/browser/screenshot',
+      { method: 'POST' },
+    );
+  }
+
+  async browserTabs() {
+    return this.request<{ ok: boolean; tabs: BrowserTabInfo[] }>('/agent/browser/tabs');
+  }
+
+  async browserNewTab(url?: string) {
+    return this.request<{ ok: boolean; tabs: BrowserTabInfo[] }>('/agent/browser/tabs/new', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  }
+
+  async browserSwitchTab(index: number) {
+    return this.request<{ ok: boolean; tabs: BrowserTabInfo[] }>('/agent/browser/tabs/switch', {
+      method: 'POST',
+      body: JSON.stringify({ index }),
+    });
+  }
+
+  async browserCloseTab(index: number) {
+    return this.request<{ ok: boolean; tabs: BrowserTabInfo[] }>('/agent/browser/tabs/close', {
+      method: 'POST',
+      body: JSON.stringify({ index }),
+    });
+  }
+
+  async browserBack() {
+    return this.request<{ ok: boolean; url: string; title: string }>('/agent/browser/back', { method: 'POST' });
+  }
+
+  async browserForward() {
+    return this.request<{ ok: boolean; url: string; title: string }>('/agent/browser/forward', { method: 'POST' });
+  }
+
+  async browserSetViewport(preset: 'desktop' | 'tablet' | 'mobile') {
+    return this.request<{ ok: boolean; viewport: { width: number; height: number } }>('/agent/browser/viewport', {
+      method: 'POST',
+      body: JSON.stringify({ preset }),
+    });
+  }
+
+  async browserScroll(direction: 'up' | 'down' | 'top' | 'bottom', amount = 600) {
+    return this.request<{ ok: boolean; scrollY: number; maxScrollY: number }>('/agent/browser/scroll', {
+      method: 'POST',
+      body: JSON.stringify({ direction, amount }),
+    });
+  }
+
+  async browserGetErrors(clear = false) {
+    return this.request<{ ok: boolean; errors: BrowserConsoleError[] }>(`/agent/browser/errors?clear=${clear}`);
   }
 
   async previewDiffIfApplicable(req: LocalToolBridgeRequest): Promise<string | undefined> {
@@ -702,6 +990,100 @@ class LocalAgentClient {
             durationMs: Math.round(performance.now() - startedAt),
             approvalStatus,
           };
+        }
+
+        case 'file_rename': {
+          const data = await this.renamePath(String(args.from ?? ''), String(args.to ?? ''), baseDir);
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'file_copy': {
+          const data = await this.request('/agent/files/copy', {
+            method: 'POST',
+            body: JSON.stringify({ from: String(args.from ?? ''), to: String(args.to ?? ''), baseDir }),
+          });
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'file_delete': {
+          const data = await this.deletePath(String(args.path ?? ''), baseDir);
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'file_search_names': {
+          const data = await this.searchFilesByName(String(args.pattern ?? ''), baseDir);
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'file_read_multiple': {
+          const data = await this.request('/agent/files/read-multiple', {
+            method: 'POST',
+            body: JSON.stringify({ paths: Array.isArray(args.paths) ? args.paths.map(String) : [], baseDir }),
+          });
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'file_batch_edit': {
+          const ops = (Array.isArray(args.operations) ? args.operations : []) as BatchEditOperation[];
+          const data = await this.applyBatch(ops, typeof args.reason === 'string' ? args.reason : undefined, baseDir);
+          return {
+            ok: data.ok,
+            output: data,
+            error: data.error,
+            diffPreview: data.diffs.map((d) => d.diffPreview).join('\n\n'),
+            durationMs: Math.round(performance.now() - startedAt),
+            approvalStatus,
+          };
+        }
+
+        case 'file_rollback': {
+          const data = await this.rollbackTransaction(String(args.transactionId ?? ''), baseDir);
+          return { ok: data.ok, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'file_list_backups': {
+          const data = await this.listBackups(baseDir);
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'preview_scaffold': {
+          const data = await this.scaffoldPreview({
+            name: String(args.name ?? ''),
+            template: args.template === 'react-vite' ? 'react-vite' : 'html',
+            title: typeof args.title === 'string' ? args.title : undefined,
+          });
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'browser_auto_scroll': {
+          const data = await this.browserScroll(
+            (args.direction as 'up' | 'down' | 'top' | 'bottom') || 'down',
+            typeof args.amount === 'number' ? args.amount : 600,
+          );
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'browser_auto_inspect': {
+          const data = await this.browserInspect();
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'browser_auto_wait': {
+          const data = await this.request('/agent/browser/wait', {
+            method: 'POST',
+            body: JSON.stringify({
+              selector: String(args.selector ?? ''),
+              timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : 8000,
+            }),
+          });
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
+        }
+
+        case 'browser_auto_viewport': {
+          const data = await this.browserSetViewport(
+            (args.preset as 'desktop' | 'tablet' | 'mobile') || 'desktop',
+          );
+          return { ok: true, output: data, durationMs: Math.round(performance.now() - startedAt), approvalStatus };
         }
 
         case 'dev_git_status': {

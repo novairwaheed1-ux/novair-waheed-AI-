@@ -271,6 +271,17 @@ export interface SystemDiagnostics {
     tasks: number;
     toolExecutions: number;
   };
+  securityPolicy?: {
+    workspaceRoot: string;
+    allowedDirectories: string[];
+    localAgentUrl: string;
+    toolCount: number;
+    allowedTerminalCommands: string[];
+    blockedTerminalCommands: string[];
+    blockedSegments: string[];
+    blockedFiles: string[];
+    guardrails: string[];
+  };
 }
 
 export interface MemorySavedPayload {
@@ -345,4 +356,101 @@ export interface LocalToolBridgeRequest {
   workspacePath?: string;
 }
 
+export type WorkspaceStudioTab = 'files' | 'preview' | 'terminal' | 'browser' | 'activity';
 
+export interface WorkspaceFileEntry {
+  name: string;
+  relativePath: string;
+  type: 'file' | 'dir';
+  sizeBytes?: number;
+  updatedAt?: string;
+}
+
+export interface FileBackupEntry {
+  id: string;
+  transactionId: string | null;
+  relativePath: string;
+  backupFile: string;
+  createdAt: string;
+  existedBefore: boolean;
+  byteLength: number;
+  reason?: string;
+}
+
+export interface BatchEditOperation {
+  action: 'create' | 'edit' | 'delete' | 'mkdir' | 'rename' | 'copy';
+  path: string;
+  toPath?: string;
+  search?: string;
+  content?: string;
+}
+
+export interface BatchEditResult {
+  ok: boolean;
+  transactionId: string;
+  appliedFiles: string[];
+  diffs: Array<{ path: string; diffPreview: string }>;
+  rolledBack: boolean;
+  error?: string;
+  source: 'server_sandbox' | 'local_agent';
+}
+
+export interface PreviewProjectInfo {
+  id: string;
+  name: string;
+  template: 'html' | 'react-vite';
+  projectPath: string;
+  port: number | null;
+  url: string | null;
+  status: 'stopped' | 'starting' | 'running' | 'error';
+  lastReloadAt?: string | null;
+  error?: string | null;
+  source: 'server_sandbox' | 'local_agent';
+}
+
+export interface PreviewRuntimeError {
+  id: string;
+  kind: 'console_error' | 'page_error' | 'network_error';
+  message: string;
+  source?: string;
+  line?: number;
+  timestamp: string;
+}
+
+export interface TerminalSessionInfo {
+  sessionId: string;
+  title: string;
+  cwd: string;
+  status: 'idle' | 'running' | 'exited' | 'stopped' | 'error';
+  pid: number | null;
+  lastCommand: string | null;
+  exitCode: number | null;
+  startedAt: string;
+  outputTail: string;
+  source: 'local_agent' | 'local_server';
+}
+
+export interface BrowserTabInfo {
+  index: number;
+  url: string;
+  title: string;
+  active: boolean;
+}
+
+export interface BrowserConsoleError {
+  kind: 'console' | 'pageerror' | 'requestfailed';
+  message: string;
+  url?: string;
+  timestamp: string;
+}
+
+export interface BrowserDomInspection {
+  url: string;
+  title: string;
+  viewport: { width: number; height: number };
+  headings: Array<{ tag: string; text: string }>;
+  linksCount: number;
+  buttons: Array<{ text: string; selector: string }>;
+  inputs: Array<{ name: string; type: string; placeholder: string; selector: string }>;
+  errors: BrowserConsoleError[];
+}

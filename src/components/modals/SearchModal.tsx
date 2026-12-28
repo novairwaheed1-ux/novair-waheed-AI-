@@ -1,5 +1,7 @@
 import { Brain, FileText, MessageSquare, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
+import { formatTemplate } from '../../i18n/translations';
 import { novairApi } from '../../services/api';
 import type { SearchResults } from '../../types/novair';
 import { formatRelativeTime } from '../../utils/dateGroups';
@@ -11,6 +13,7 @@ interface SearchModalProps {
 }
 
 export function SearchModal({ open, onClose, onSelectConversation }: SearchModalProps) {
+  const { language, t } = useI18n();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResults>({ conversations: [], memories: [], projectFiles: [] });
   const [loading, setLoading] = useState(false);
@@ -48,7 +51,7 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
             onKeyDown={(e) => {
               if (e.key === 'Escape') onClose();
             }}
-            placeholder="Search local conversations, SQLite memory, and project files..."
+            placeholder={t.modals.searchPlaceholder}
             className="flex-1 bg-transparent text-sm text-[var(--novair-text)] placeholder:text-[var(--novair-text-muted)] focus:outline-none"
           />
           <button
@@ -62,19 +65,19 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
 
         <div className="max-h-[60vh] overflow-y-auto p-4 space-y-5 text-xs">
           {!query.trim() ? (
-            <p className="py-8 text-center text-[var(--novair-text-muted)]">
-              Type a keyword to search local SQLite chat history, memories, and project files.
-            </p>
+            <p className="py-8 text-center text-[var(--novair-text-muted)]">{t.modals.searchEmpty}</p>
           ) : loading ? (
-            <p className="py-8 text-center text-[var(--novair-text-muted)]">Searching local knowledge...</p>
+            <p className="py-8 text-center text-[var(--novair-text-muted)]">{t.modals.searching}</p>
           ) : total === 0 ? (
-            <p className="py-8 text-center text-[var(--novair-text-muted)]">No local matches found for "{query}".</p>
+            <p className="py-8 text-center text-[var(--novair-text-muted)]">
+              {formatTemplate(t.modals.searchNoResults, { query })}
+            </p>
           ) : (
             <>
               {results.conversations.length > 0 && (
                 <section className="space-y-1.5">
                   <div className="text-[11px] font-semibold text-[var(--novair-text-muted)]">
-                    Local Conversations ({results.conversations.length})
+                    {t.modals.searchConversations} ({results.conversations.length})
                   </div>
                   {results.conversations.map((c) => (
                     <button
@@ -84,14 +87,14 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
                         onSelectConversation(c.id);
                         onClose();
                       }}
-                      className="flex w-full items-start gap-2.5 rounded-lg border border-[var(--novair-border-subtle)] bg-[var(--novair-elevated)] p-2.5 text-left hover:bg-[var(--novair-hover)]"
+                      className="flex w-full items-start gap-2.5 rounded-lg border border-[var(--novair-border-subtle)] bg-[var(--novair-elevated)] p-2.5 text-start hover:bg-[var(--novair-hover)]"
                     >
                       <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--novair-accent)]" />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate font-medium text-[var(--novair-text)]">{c.title}</span>
                           <span className="text-[11px] text-[var(--novair-text-muted)]">
-                            {formatRelativeTime(c.updatedAt)}
+                            {formatRelativeTime(c.updatedAt, language)}
                           </span>
                         </div>
                         {c.snippet && (
@@ -106,7 +109,7 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
               {results.memories.length > 0 && (
                 <section className="space-y-1.5">
                   <div className="text-[11px] font-semibold text-[var(--novair-text-muted)]">
-                    Stored Memory ({results.memories.length})
+                    {t.modals.searchMemories} ({results.memories.length})
                   </div>
                   {results.memories.map((m) => (
                     <div
@@ -116,7 +119,7 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
                       <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--novair-accent)]" />
                       <div className="min-w-0 flex-1">
                         <div className="text-[11px] text-[var(--novair-text-muted)]">
-                          Local Memory · {m.tier.replace('_', ' ')}
+                          {t.modals.memoryTiers[m.tier] ?? m.tier.replace('_', ' ')}
                         </div>
                         <p className="mt-0.5 text-[var(--novair-text)]">{m.content}</p>
                       </div>
@@ -128,7 +131,7 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
               {results.projectFiles.length > 0 && (
                 <section className="space-y-1.5">
                   <div className="text-[11px] font-semibold text-[var(--novair-text-muted)]">
-                    Project Files ({results.projectFiles.length})
+                    {t.modals.searchProjectFiles} ({results.projectFiles.length})
                   </div>
                   {results.projectFiles.map((f) => (
                     <div
@@ -137,7 +140,7 @@ export function SearchModal({ open, onClose, onSelectConversation }: SearchModal
                     >
                       <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--novair-accent)]" />
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-[var(--novair-text)]">
+                        <div className="font-medium text-[var(--novair-text)] ltr-isolate" dir="ltr">
                           {f.projectName} / {f.relativePath}
                         </div>
                         <p className="mt-0.5 line-clamp-2 text-[var(--novair-text-secondary)]">{f.extractedSummary}</p>

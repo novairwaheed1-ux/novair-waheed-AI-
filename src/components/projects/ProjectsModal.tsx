@@ -1,5 +1,6 @@
 import { FileText, FolderKanban, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { novairApi } from '../../services/api';
 import type { MemoryEntry, Project, ProjectFile } from '../../types/novair';
 import { formatBytes } from '../../utils/dateGroups';
@@ -23,6 +24,7 @@ export function ProjectsModal({
   onProjectsChanged,
   onStartProjectChat,
 }: ProjectsModalProps) {
+  const { language, t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(activeProjectId ?? projects[0]?.id ?? null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
@@ -146,11 +148,12 @@ export function ProjectsModal({
         <div className="flex items-center justify-between border-b border-[var(--novair-border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <FolderKanban className="h-4 w-4 text-[var(--novair-accent)]" />
-            <h2 className="font-display text-sm font-semibold text-[var(--novair-text)]">Project Workspaces</h2>
+            <h2 className="font-display text-sm font-semibold text-[var(--novair-text)]">{t.modals.projectsTitle}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label={t.common.close}
             className="rounded-lg p-1.5 text-[var(--novair-text-muted)] hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)]"
           >
             <X className="h-4 w-4" />
@@ -158,21 +161,21 @@ export function ProjectsModal({
         </div>
 
         <div className="flex min-h-0 flex-1">
-          {/* Left Project List */}
-          <div className="flex w-64 shrink-0 flex-col border-r border-[var(--novair-border-subtle)] bg-[var(--novair-bg)]/40 p-3">
+          {/* Project List Sidebar */}
+          <div className="flex w-64 shrink-0 flex-col border-e border-[var(--novair-border-subtle)] bg-[var(--novair-bg)]/40 p-3">
             <button
               type="button"
               onClick={() => setCreating(true)}
               className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--novair-accent-strong)] px-3 py-2 text-xs font-semibold text-[var(--novair-accent-fg)] hover:opacity-90"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>New Project</span>
+              <span>{t.modals.newProject}</span>
             </button>
 
             <div className="flex-1 space-y-1 overflow-y-auto">
               {projects.length === 0 ? (
                 <p className="px-2 py-4 text-center text-xs text-[var(--novair-text-muted)]">
-                  No project workspaces created yet.
+                  {t.modals.noProjects}
                 </p>
               ) : (
                 projects.map((p) => (
@@ -183,7 +186,7 @@ export function ProjectsModal({
                       setCreating(false);
                       setSelectedId(p.id);
                     }}
-                    className={`flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors ${
+                    className={`flex w-full flex-col items-start rounded-lg px-3 py-2 text-start transition-colors ${
                       !creating && selectedId === p.id
                         ? 'bg-[var(--novair-hover)] text-[var(--novair-text)]'
                         : 'text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)]/50'
@@ -191,7 +194,9 @@ export function ProjectsModal({
                   >
                     <span className="w-full truncate text-xs font-medium">{p.name}</span>
                     <span className="mt-0.5 text-[11px] text-[var(--novair-text-muted)] tabular-nums">
-                      {p.fileCount ?? 0} files · {p.conversationCount ?? 0} chats
+                      {language === 'ar'
+                        ? `${p.fileCount ?? 0} ملف · ${p.conversationCount ?? 0} محادثة`
+                        : `${p.fileCount ?? 0} files · ${p.conversationCount ?? 0} chats`}
                     </span>
                   </button>
                 ))
@@ -210,53 +215,58 @@ export function ProjectsModal({
             {creating ? (
               <div className="space-y-4 max-w-xl">
                 <h3 className="font-display text-base font-semibold text-[var(--novair-text)]">
-                  Create Project Workspace
+                  {t.modals.createProjectTitle}
                 </h3>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--novair-text-secondary)]">
-                    Project Name
+                    {t.modals.projectName}
                   </label>
                   <input
                     type="text"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    placeholder="e.g. NOVAIR Core Engine"
+                    placeholder={language === 'ar' ? 'مثال: محرك NOVAIR الأساسي' : 'e.g. NOVAIR Core Engine'}
                     className="w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 text-sm text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--novair-text-secondary)]">
-                    Description
+                    {t.modals.projectDesc}
                   </label>
                   <input
                     type="text"
                     value={newDescription}
                     onChange={(e) => setNewDescription(e.target.value)}
-                    placeholder="Short summary of project scope"
+                    placeholder={language === 'ar' ? 'ملخص مختصر لنطاق المشروع' : 'Short summary of project scope'}
                     className="w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 text-sm text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--novair-text-secondary)]">
-                    Relative Workspace Root
+                    {t.modals.projectRoot}
                   </label>
                   <input
                     type="text"
+                    dir="ltr"
                     value={newWorkspacePath}
                     onChange={(e) => setNewWorkspacePath(e.target.value)}
                     placeholder="."
-                    className="w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 font-mono text-xs text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
+                    className="ltr-isolate w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 font-mono text-xs text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[var(--novair-text-secondary)]">
-                    Project Instructions
+                    {t.modals.projectInstructions}
                   </label>
                   <textarea
                     rows={4}
                     value={newInstructions}
                     onChange={(e) => setNewInstructions(e.target.value)}
-                    placeholder="Architecture conventions, coding standards, or constraints for NOVAIR to follow in this project..."
+                    placeholder={
+                      language === 'ar'
+                        ? 'القواعد المعمارية، معايير الكود، أو القيود التي يلتزم بها NOVAIR في هذا المشروع...'
+                        : 'Architecture conventions, coding standards, or constraints for NOVAIR to follow in this project...'
+                    }
                     className="w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 text-sm text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
                   />
                 </div>
@@ -267,14 +277,14 @@ export function ProjectsModal({
                     onClick={() => void handleCreate()}
                     className="rounded-lg bg-[var(--novair-accent-strong)] px-4 py-2 text-xs font-semibold text-[var(--novair-accent-fg)] hover:opacity-90 disabled:opacity-40"
                   >
-                    Create Workspace
+                    {t.modals.createWorkspace}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCreating(false)}
                     className="rounded-lg px-3 py-2 text-xs text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)]"
                   >
-                    Cancel
+                    {t.common.cancel}
                   </button>
                 </div>
               </div>
@@ -301,7 +311,7 @@ export function ProjectsModal({
                       }}
                       className="rounded-lg bg-[var(--novair-accent-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--novair-accent-fg)] hover:opacity-90"
                     >
-                      New Project Chat
+                      {t.modals.newProjectChat}
                     </button>
                     <button
                       type="button"
@@ -312,7 +322,7 @@ export function ProjectsModal({
                         await onProjectsChanged();
                       }}
                       className="rounded-lg border border-[var(--novair-border)] p-1.5 text-[var(--novair-text-muted)] hover:border-rose-500/40 hover:text-rose-400"
-                      title="Delete project"
+                      title={t.common.delete}
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -322,18 +332,19 @@ export function ProjectsModal({
                 <div className="space-y-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--novair-text-secondary)]">
-                      Workspace Path Scope
+                      {t.modals.projectRoot}
                     </label>
                     <input
                       type="text"
+                      dir="ltr"
                       value={editWorkspacePath}
                       onChange={(e) => setEditWorkspacePath(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 font-mono text-xs text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
+                      className="ltr-isolate w-full rounded-lg border border-[var(--novair-border)] bg-[var(--novair-bg)] px-3 py-2 font-mono text-xs text-[var(--novair-text)] focus:border-[var(--novair-accent)] focus:outline-none"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-[var(--novair-text-secondary)]">
-                      Project-Specific Instructions
+                      {t.modals.projectInstructions}
                     </label>
                     <textarea
                       rows={4}
@@ -348,17 +359,17 @@ export function ProjectsModal({
                     onClick={() => void handleSaveChanges()}
                     className="rounded-lg border border-[var(--novair-border)] bg-[var(--novair-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--novair-text)] hover:bg-[var(--novair-hover)]"
                   >
-                    {saving ? 'Saving...' : 'Save Instructions'}
+                    {saving ? t.common.saving : t.modals.saveInstructions}
                   </button>
                 </div>
 
                 {/* Project Files */}
                 <div className="space-y-2.5 border-t border-[var(--novair-border-subtle)] pt-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[var(--novair-text)]">Approved Project Files</span>
+                    <span className="text-xs font-semibold text-[var(--novair-text)]">{t.modals.approvedProjectFiles}</span>
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--novair-border)] px-2.5 py-1 text-xs text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)]">
                       <Upload className="h-3.5 w-3.5" />
-                      <span>Add File</span>
+                      <span>{t.modals.addFile}</span>
                       <input
                         type="file"
                         multiple
@@ -370,7 +381,7 @@ export function ProjectsModal({
 
                   {detailFiles.length === 0 ? (
                     <p className="text-xs text-[var(--novair-text-muted)]">
-                      No project files indexed yet. Attach specs, code, or documents to scope them to this workspace.
+                      {t.modals.noProjectFiles}
                     </p>
                   ) : (
                     <div className="space-y-1.5">
@@ -381,7 +392,9 @@ export function ProjectsModal({
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--novair-accent)]" />
-                            <span className="truncate font-medium text-[var(--novair-text)]">{f.relativePath}</span>
+                            <span dir="ltr" className="ltr-isolate truncate font-medium text-[var(--novair-text)]">
+                              {f.relativePath}
+                            </span>
                             <span className="tabular-nums text-[var(--novair-text-muted)]">
                               {formatBytes(f.sizeBytes)}
                             </span>
@@ -405,10 +418,10 @@ export function ProjectsModal({
 
                 {/* Project Memories */}
                 <div className="space-y-2 border-t border-[var(--novair-border-subtle)] pt-4">
-                  <span className="text-xs font-semibold text-[var(--novair-text)]">Project Memory</span>
+                  <span className="text-xs font-semibold text-[var(--novair-text)]">{t.modals.projectMemory}</span>
                   {detailMemories.length === 0 ? (
                     <p className="text-xs text-[var(--novair-text-muted)]">
-                      No isolated memories recorded for this project yet.
+                      {t.modals.noProjectMemory}
                     </p>
                   ) : (
                     <div className="space-y-1.5">
@@ -427,7 +440,7 @@ export function ProjectsModal({
             ) : (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-[var(--novair-text-muted)]">
                 <FolderKanban className="mb-2 h-8 w-8 opacity-40" />
-                <p>Select a project workspace or create one to isolate files, instructions, and conversations.</p>
+                <p>{t.modals.selectProjectEmpty}</p>
               </div>
             )}
           </div>

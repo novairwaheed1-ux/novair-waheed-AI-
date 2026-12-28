@@ -18,6 +18,8 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
+import { formatTemplate } from '../../i18n/translations';
 import type { AttachmentItem, ModelMode, OllamaStatus } from '../../types/novair';
 import { formatBytes } from '../../utils/dateGroups';
 
@@ -44,12 +46,6 @@ interface ComposerProps {
   centered?: boolean;
 }
 
-const MODE_LABELS: Record<ModelMode, { short: string; detail: string }> = {
-  auto: { short: 'Auto', detail: 'Routes automatically between SEC Analyst & Qwen3 Coder' },
-  general: { short: 'sec-analyst:latest', detail: 'General reasoning, planning & research' },
-  coding: { short: 'qwen3-coder:30b', detail: 'Programming, debugging & architecture' },
-};
-
 export function Composer({
   value,
   onChange,
@@ -72,11 +68,18 @@ export function Composer({
   ollamaStatus,
   centered = false,
 }: ComposerProps) {
+  const { t } = useI18n();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const modeLabels: Record<ModelMode, { short: string; detail: string }> = {
+    auto: { short: t.composer.autoRouting, detail: t.composer.autoDetail },
+    general: { short: 'sec-analyst:latest', detail: t.composer.generalDetail },
+    coding: { short: 'qwen3-coder:30b', detail: t.composer.codingDetail },
+  };
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -124,7 +127,7 @@ export function Composer({
   };
 
   const canSend = !isStreaming && (value.trim().length > 0 || attachments.length > 0) && !isUploadingAttachment;
-  const activeSelectorLabel = preferredModel || MODE_LABELS[modelMode].short;
+  const activeSelectorLabel = preferredModel || modeLabels[modelMode].short;
   const extraDetectedModels = (ollamaStatus?.availableModels ?? []).filter(
     (m) => !m.name.startsWith('sec-analyst') && !m.name.startsWith('qwen3-coder'),
   );
@@ -152,12 +155,14 @@ export function Composer({
                 className="flex items-center gap-2 rounded-lg border border-[var(--novair-border)] bg-[var(--novair-surface)] px-2.5 py-1.5 text-xs"
               >
                 <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--novair-accent)]" />
-                <span className="max-w-[160px] truncate font-medium text-[var(--novair-text)]">{att.name}</span>
+                <span className="max-w-[160px] truncate font-medium text-[var(--novair-text)] ltr-isolate" dir="ltr">
+                  {att.name}
+                </span>
                 <span className="tabular-nums text-[var(--novair-text-muted)]">{formatBytes(att.sizeBytes)}</span>
                 <button
                   type="button"
                   onClick={() => onRemoveAttachment(att.id)}
-                  aria-label={`Remove ${att.name}`}
+                  aria-label={att.name}
                   className="rounded p-0.5 text-[var(--novair-text-muted)] hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)]"
                 >
                   <X className="h-3 w-3" />
@@ -174,11 +179,7 @@ export function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           rows={centered ? 3 : 1}
-          placeholder={
-            isRecording
-              ? 'Listening... speak clearly into your microphone'
-              : 'Ask NOVAIR AI anything... (Shift+Enter for new line, drop files to analyze)'
-          }
+          placeholder={isRecording ? t.composer.listeningPlaceholder : t.composer.placeholder}
           className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-relaxed text-[var(--novair-text)] placeholder:text-[var(--novair-text-muted)] focus:outline-none"
         />
 
@@ -202,11 +203,13 @@ export function Composer({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploadingAttachment}
-              title="Attach files (TXT, MD, PDF, DOCX, JSON, CSV, code)"
+              title={t.composer.attachTitle}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--novair-text-secondary)] transition-colors hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Paperclip className="h-4 w-4" />
-              <span className="hidden sm:inline">{isUploadingAttachment ? 'Extracting...' : 'Attach'}</span>
+              <span className="hidden sm:inline">
+                {isUploadingAttachment ? t.composer.extracting : t.composer.attach}
+              </span>
             </button>
 
             <div className="relative" ref={menuRef}>
@@ -215,12 +218,12 @@ export function Composer({
                 onClick={() => setModeMenuOpen((o) => !o)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--novair-border-subtle)] bg-[var(--novair-surface)] px-2.5 text-xs font-medium text-[var(--novair-text-secondary)] transition-colors hover:border-[var(--novair-border)] hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)] whitespace-nowrap shrink-0"
               >
-                <span className="max-w-[155px] truncate">{activeSelectorLabel}</span>
+                <span className="max-w-[165px] truncate">{activeSelectorLabel}</span>
                 <ChevronDown className="h-3.5 w-3.5 opacity-70" />
               </button>
 
               {modeMenuOpen && (
-                <div className="absolute bottom-10 left-0 z-30 max-h-80 w-76 overflow-y-auto rounded-xl border border-[var(--novair-border)] bg-[var(--novair-surface)] p-1.5 shadow-2xl">
+                <div className="absolute bottom-10 start-0 z-30 max-h-80 w-76 overflow-y-auto rounded-xl border border-[var(--novair-border)] bg-[var(--novair-surface)] p-1.5 shadow-2xl">
                   {(['auto', 'general', 'coding'] as ModelMode[]).map((mode) => {
                     const active = !preferredModel && modelMode === mode;
                     const available =
@@ -238,20 +241,24 @@ export function Composer({
                           onModelModeChange(mode);
                           setModeMenuOpen(false);
                         }}
-                        className={`flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors ${
+                        className={`flex w-full flex-col items-start rounded-lg px-3 py-2 text-start transition-colors ${
                           active ? 'bg-[var(--novair-hover)] text-[var(--novair-text)]' : 'hover:bg-[var(--novair-hover)]/60'
                         }`}
                       >
                         <div className="flex w-full items-center justify-between text-xs font-semibold">
                           <span className={active ? 'text-[var(--novair-accent)]' : ''}>
-                            {mode === 'auto' ? 'Auto Routing' : MODE_LABELS[mode].short}
+                            {modeLabels[mode].short}
                           </span>
                           <span className="text-[11px] font-normal text-[var(--novair-text-muted)]">
-                            {ollamaStatus?.connected ? (available ? 'Ready' : 'Not pulled') : 'Offline'}
+                            {ollamaStatus?.connected
+                              ? available
+                                ? t.common.ready
+                                : t.composer.notPulled
+                              : t.common.offline}
                           </span>
                         </div>
                         <span className="mt-0.5 text-[11px] text-[var(--novair-text-secondary)]">
-                          {MODE_LABELS[mode].detail}
+                          {modeLabels[mode].detail}
                         </span>
                       </button>
                     );
@@ -260,7 +267,7 @@ export function Composer({
                   {extraDetectedModels.length > 0 && (
                     <div className="mt-1 border-t border-[var(--novair-border-subtle)] pt-1.5">
                       <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--novair-text-muted)]">
-                        Detected Local Models
+                        {t.composer.detectedLocalModels}
                       </div>
                       {extraDetectedModels.map((m) => {
                         const active = preferredModel === m.name;
@@ -272,14 +279,15 @@ export function Composer({
                               onPreferredModelChange?.(m.name);
                               setModeMenuOpen(false);
                             }}
-                            className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left font-mono text-xs transition-colors ${
+                            dir="ltr"
+                            className={`ltr-isolate flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left font-mono text-xs transition-colors ${
                               active
                                 ? 'bg-[var(--novair-hover)] text-[var(--novair-accent)]'
                                 : 'text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)]/60 hover:text-[var(--novair-text)]'
                             }`}
                           >
                             <span className="truncate">{m.name}</span>
-                            <span className="text-[10px] text-[var(--novair-text-muted)]">Ready</span>
+                            <span className="text-[10px] text-[var(--novair-text-muted)]">{t.common.ready}</span>
                           </button>
                         );
                       })}
@@ -292,7 +300,7 @@ export function Composer({
             <button
               type="button"
               onClick={onToggleAgentMode}
-              title="Toggle autonomous agent tool execution"
+              title={t.composer.agentTitle}
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 agentMode
                   ? 'border-[var(--novair-pink)]/60 bg-[var(--novair-pink-soft)] text-[var(--novair-pink)]'
@@ -300,7 +308,7 @@ export function Composer({
               }`}
             >
               <Bot className="h-3.5 w-3.5" />
-              <span>Agent</span>
+              <span>{t.composer.agent}</span>
             </button>
           </div>
 
@@ -312,9 +320,9 @@ export function Composer({
               title={
                 voiceSupported
                   ? isRecording
-                    ? 'Stop voice input'
-                    : 'Start voice input'
-                  : 'Voice speech recognition unavailable in this browser'
+                    ? t.composer.voiceStop
+                    : t.composer.voiceStart
+                  : t.composer.voiceUnavailable
               }
               className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
                 isRecording
@@ -329,7 +337,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={onStop}
-                title="Stop generating"
+                title={t.composer.stopGenerating}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--novair-text)] text-[var(--novair-bg)] transition-opacity hover:opacity-90"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
@@ -339,7 +347,7 @@ export function Composer({
                 type="button"
                 onClick={onSend}
                 disabled={!canSend}
-                title="Send message (Enter)"
+                title={t.composer.sendTitle}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--novair-accent-strong)] text-[var(--novair-accent-fg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <ArrowUp className="h-4 w-4" />
@@ -350,7 +358,9 @@ export function Composer({
       </div>
 
       <p className="mt-2 text-center text-[11px] text-[var(--novair-text-muted)]">
-        Local inference via Ollama at {ollamaStatus?.baseUrl || 'http://localhost:11434'} · All chats and memory stay in local SQLite.
+        {formatTemplate(t.composer.footerNote, {
+          url: ollamaStatus?.baseUrl || 'http://localhost:11434',
+        })}
       </p>
     </div>
   );

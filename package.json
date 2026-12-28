@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
     "agent:start": "tsx local-agent/index.ts",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

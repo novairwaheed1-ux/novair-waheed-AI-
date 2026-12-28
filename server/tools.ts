@@ -3,7 +3,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { AgentPermissionKey, NovairSettings, PermissionLevel, ToolDefinition } from '../src/types/novair.js';
+import type {
+  AgentPermissionKey,
+  BatchEditOperation,
+  NovairSettings,
+  PermissionLevel,
+  ToolDefinition,
+} from '../src/types/novair.js';
+import {
+  applyMultiFileTransaction,
+  copyProjectFile,
+  deleteProjectFile,
+  listFileBackups,
+  readMultipleProjectFiles,
+  renameOrMovePath,
+  rollbackTransaction,
+  searchFilesByName,
+} from '../local-agent/files.js';
+import { scaffoldProjectTemplate } from '../local-agent/preview.js';
 import { getSettings, logToolExecution } from './db.js';
 import type { OllamaToolSchema } from './ollama.js';
 
@@ -502,6 +519,178 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {},
     },
   },
+  {
+    id: 'file_copy',
+    name: 'Copy File',
+    category: 'file',
+    description: 'Copy an existing file inside the approved workspace.',
+    permissionLevel: 'write',
+    requiresApprovalByDefault: true,
+    inputSchema: {
+      type: 'object',
+      required: ['from', 'to'],
+      properties: {
+        from: { type: 'string', description: 'Source relative file path' },
+        to: { type: 'string', description: 'Destination relative file path' },
+      },
+    },
+  },
+  {
+    id: 'file_search_names',
+    name: 'Search Files by Name',
+    category: 'file',
+    description: 'Find workspace files matching a filename or path pattern.',
+    permissionLevel: 'read',
+    requiresApprovalByDefault: false,
+    inputSchema: {
+      type: 'object',
+      required: ['pattern'],
+      properties: {
+        pattern: { type: 'string', description: 'Filename or path substring' },
+      },
+    },
+  },
+  {
+    id: 'file_read_multiple',
+    name: 'Read Multiple Files',
+    category: 'file',
+    description: 'Read up to 20 workspace files in one batch call.',
+    permissionLevel: 'read',
+    requiresApprovalByDefault: false,
+    inputSchema: {
+      type: 'object',
+      required: ['paths'],
+      properties: {
+        paths: { type: 'array', items: { type: 'string' }, description: 'List of relative file paths' },
+      },
+    },
+  },
+  {
+    id: 'file_batch_edit',
+    name: 'Atomic Multi-File Edit',
+    category: 'file',
+    description: 'Apply multiple file create/edit/delete/rename/mkdir operations atomically with automatic rollback on failure.',
+    permissionLevel: 'write',
+    requiresApprovalByDefault: true,
+    inputSchema: {
+      type: 'object',
+      required: ['operations'],
+      properties: {
+        reason: { type: 'string', description: 'Reason for batch edit' },
+        operations: {
+          type: 'array',
+          description: 'List of file operations',
+          items: {
+            type: 'object',
+            required: ['action', 'path'],
+            properties: {
+              action: { type: 'string', enum: ['create', 'edit', 'delete', 'mkdir', 'rename', 'copy'] },
+              path: { type: 'string' },
+              toPath: { type: 'string' },
+              search: { type: 'string' },
+              content: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    id: 'file_rollback',
+    name: 'Rollback Batch Transaction',
+    category: 'file',
+    description: 'Restore workspace files back to their pre-transaction state using a transactionId.',
+    permissionLevel: 'write',
+    requiresApprovalByDefault: true,
+    inputSchema: {
+      type: 'object',
+      required: ['transactionId'],
+      properties: {
+        transactionId: { type: 'string', description: 'Transaction ID returned by file_batch_edit' },
+      },
+    },
+  },
+  {
+    id: 'file_list_backups',
+    name: 'List File Backups',
+    category: 'file',
+    description: 'List saved file backups and atomic transaction manifests in .novair-backups/.',
+    permissionLevel: 'read',
+    requiresApprovalByDefault: false,
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    id: 'preview_scaffold',
+    name: 'Create Starter Web Project',
+    category: 'development',
+    description: 'Create a ready-to-preview HTML/CSS/JS or React+Vite project inside previews/<name>.',
+    permissionLevel: 'write',
+    requiresApprovalByDefault: true,
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        name: { type: 'string', description: 'Alphanumeric project folder name' },
+        template: { type: 'string', enum: ['html', 'react-vite'], description: 'Starter template' },
+        title: { type: 'string', description: 'Page or app title' },
+      },
+    },
+  },
+  {
+    id: 'browser_auto_scroll',
+    name: 'Scroll Browser Page',
+    category: 'browser',
+    description: 'Scroll the automated Playwright browser page (up, down, top, bottom).',
+    permissionLevel: 'execute',
+    requiresApprovalByDefault: false,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        direction: { type: 'string', enum: ['up', 'down', 'top', 'bottom'] },
+        amount: { type: 'number' },
+      },
+    },
+  },
+  {
+    id: 'browser_auto_inspect',
+    name: 'Inspect Browser DOM & Errors',
+    category: 'browser',
+    description: 'Inspect headings, interactive buttons, form selectors, viewport, and collected console/network errors.',
+    permissionLevel: 'read',
+    requiresApprovalByDefault: false,
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    id: 'browser_auto_wait',
+    name: 'Wait For Browser Element',
+    category: 'browser',
+    description: 'Wait for a CSS selector to become visible in the automated browser.',
+    permissionLevel: 'read',
+    requiresApprovalByDefault: false,
+    inputSchema: {
+      type: 'object',
+      required: ['selector'],
+      properties: {
+        selector: { type: 'string' },
+        timeoutMs: { type: 'number' },
+      },
+    },
+  },
+  {
+    id: 'browser_auto_viewport',
+    name: 'Set Browser Viewport',
+    category: 'browser',
+    description: 'Switch automated browser viewport preset between desktop, tablet, and mobile.',
+    permissionLevel: 'execute',
+    requiresApprovalByDefault: false,
+    inputSchema: {
+      type: 'object',
+      required: ['preset'],
+      properties: {
+        preset: { type: 'string', enum: ['desktop', 'tablet', 'mobile'] },
+      },
+    },
+  },
 ];
 
 const LOCAL_ONLY_AGENT_TOOLS = new Set([
@@ -520,6 +709,10 @@ const LOCAL_ONLY_AGENT_TOOLS = new Set([
   'browser_auto_type',
   'browser_auto_fill',
   'browser_auto_screenshot',
+  'browser_auto_scroll',
+  'browser_auto_inspect',
+  'browser_auto_wait',
+  'browser_auto_viewport',
 ]);
 
 export function isLocalOnlyAgentTool(toolId: string): boolean {
@@ -529,10 +722,10 @@ export function isLocalOnlyAgentTool(toolId: string): boolean {
 export function shouldBridgeViaLocalAgent(opts: { toolId: string; localAgentConnected: boolean }): boolean {
   if (LOCAL_ONLY_AGENT_TOOLS.has(opts.toolId)) return true;
   if (!opts.localAgentConnected) return false;
-  // When Local Agent is paired, route local file/dev/app inspections directly to the user's Mac
   return (
     opts.toolId.startsWith('file_') ||
     opts.toolId.startsWith('dev_') ||
+    opts.toolId === 'preview_scaffold' ||
     opts.toolId === 'sys_list_apps' ||
     opts.toolId === 'sys_open_app'
   );
@@ -553,7 +746,11 @@ export function getToolPermissionKey(toolId: string): AgentPermissionKey {
     toolId === 'file_edit' ||
     toolId === 'file_create_dir' ||
     toolId === 'file_rename' ||
-    toolId === 'file_delete'
+    toolId === 'file_copy' ||
+    toolId === 'file_delete' ||
+    toolId === 'file_batch_edit' ||
+    toolId === 'file_rollback' ||
+    toolId === 'preview_scaffold'
   ) {
     return 'fileEditing';
   }
@@ -601,8 +798,16 @@ export function describeToolRisk(tool: ToolDefinition, args: Record<string, unkn
       return `Will modify file "${String(args.path ?? '')}" (automatic backup saved to .novair-backups/).`;
     case 'file_rename':
       return `Will rename/move "${String(args.from ?? '')}" to "${String(args.to ?? '')}".`;
+    case 'file_copy':
+      return `Will copy "${String(args.from ?? '')}" to "${String(args.to ?? '')}".`;
+    case 'file_batch_edit':
+      return `Will atomically apply ${Array.isArray(args.operations) ? args.operations.length : 0} file operation(s) with automatic backup & rollback protection.`;
+    case 'file_rollback':
+      return `Will rollback files to snapshot transaction "${String(args.transactionId ?? '')}".`;
+    case 'preview_scaffold':
+      return `Will create starter ${String(args.template ?? 'html')} project in "previews/${String(args.name ?? '')}".`;
     case 'file_delete':
-      return `Will permanently delete "${String(args.path ?? '')}". This cannot be undone.`;
+      return `Will delete "${String(args.path ?? '')}" (automatic backup saved to .novair-backups/).`;
     case 'terminal_exec': {
       const argStr = Array.isArray(args.args) ? args.args.map(String).join(' ') : '';
       return `Will run terminal command "${String(args.command ?? '')} ${argStr}". Reason: ${String(args.reason ?? 'Not specified')}`;
@@ -637,7 +842,7 @@ export function describeToolRisk(tool: ToolDefinition, args: Record<string, unkn
   }
 }
 
-function getWorkspaceRoot(workspacePath?: string): string {
+export function getWorkspaceRoot(workspacePath?: string): string {
   const baseEnv = path.resolve(process.env.NOVAIR_WORKSPACE_ROOT || process.cwd());
   if (!workspacePath || workspacePath === '.') {
     return baseEnv;
@@ -705,12 +910,56 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
+export function validateToolArguments(tool: ToolDefinition, args: Record<string, unknown>): string | null {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return `Arguments for tool "${tool.id}" must be a JSON object.`;
+  }
+  const schema = tool.inputSchema as {
+    required?: string[];
+    properties?: Record<string, { type?: string; enum?: string[] }>;
+  };
+  if (Array.isArray(schema.required)) {
+    for (const key of schema.required) {
+      const val = args[key];
+      if (val === undefined || val === null || (typeof val === 'string' && !val.trim())) {
+        return `Missing required argument "${key}" for tool "${tool.id}".`;
+      }
+    }
+  }
+  if (schema.properties) {
+    for (const [key, propSchema] of Object.entries(schema.properties)) {
+      const val = args[key];
+      if (val === undefined || val === null) continue;
+      if (propSchema.type === 'array' && !Array.isArray(val)) {
+        return `Argument "${key}" for tool "${tool.id}" must be an array.`;
+      }
+      if (propSchema.type === 'number' && typeof val !== 'number') {
+        return `Argument "${key}" for tool "${tool.id}" must be a number.`;
+      }
+      if (Array.isArray(propSchema.enum) && typeof val === 'string' && !propSchema.enum.includes(val)) {
+        return `Argument "${key}" for tool "${tool.id}" must be one of: ${propSchema.enum.join(', ')}.`;
+      }
+    }
+  }
+  return null;
+}
+
+async function withToolTimeout<T>(promise: Promise<T>, timeoutMs: number, toolId: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_resolve, reject) => {
+      setTimeout(() => reject(new Error(`Tool "${toolId}" timed out after ${timeoutMs}ms.`)), timeoutMs);
+    }),
+  ]);
+}
+
 export async function executeTool(opts: {
   toolId: string;
   args: Record<string, unknown>;
   workspacePath?: string;
   taskId?: string | null;
   approvalStatus: 'auto_approved' | 'approved' | 'denied';
+  timeoutMs?: number;
 }): Promise<{ ok: boolean; output?: unknown; error?: string; durationMs: number; permissionLevel: PermissionLevel }> {
   const tool = TOOL_DEFINITIONS.find((t) => t.id === opts.toolId);
   if (!tool) {
@@ -719,6 +968,16 @@ export async function executeTool(opts: {
       error: `Unknown tool "${opts.toolId}"`,
       durationMs: 0,
       permissionLevel: 'read',
+    };
+  }
+
+  const validationError = validateToolArguments(tool, opts.args);
+  if (validationError) {
+    return {
+      ok: false,
+      error: validationError,
+      durationMs: 0,
+      permissionLevel: tool.permissionLevel,
     };
   }
 
@@ -744,8 +1003,9 @@ export async function executeTool(opts: {
   const startedAt = Date.now();
   const root = getWorkspaceRoot(opts.workspacePath);
   const settings = getSettings();
+  const effectiveTimeout = Math.min(Math.max(opts.timeoutMs ?? 25_000, 100), 90_000);
 
-  try {
+  const runInternal = async (): Promise<unknown> => {
     let output: unknown;
 
     switch (tool.id) {
@@ -869,20 +1129,64 @@ export async function executeTool(opts: {
       case 'file_rename': {
         const from = String(opts.args.from ?? '');
         const to = String(opts.args.to ?? '');
-        const src = resolveSafePath(root, from);
-        const dst = resolveSafePath(root, to);
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.renameSync(src, dst);
-        output = { movedFrom: from, movedTo: to };
+        output = renameOrMovePath(from, to, [root]);
+        break;
+      }
+
+      case 'file_copy': {
+        const from = String(opts.args.from ?? '');
+        const to = String(opts.args.to ?? '');
+        output = copyProjectFile(from, to, [root]);
         break;
       }
 
       case 'file_delete': {
         const rel = String(opts.args.path ?? '');
-        const target = resolveSafePath(root, rel);
-        if (!fs.existsSync(target)) throw new Error(`File "${rel}" does not exist.`);
-        fs.unlinkSync(target);
-        output = { deleted: rel };
+        output = deleteProjectFile(rel, [root]);
+        break;
+      }
+
+      case 'file_search_names': {
+        const pattern = String(opts.args.pattern ?? '');
+        output = searchFilesByName(pattern, [root]);
+        break;
+      }
+
+      case 'file_read_multiple': {
+        const paths = Array.isArray(opts.args.paths) ? opts.args.paths.map(String) : [];
+        output = readMultipleProjectFiles(paths, [root]);
+        break;
+      }
+
+      case 'file_batch_edit': {
+        const operations = (Array.isArray(opts.args.operations) ? opts.args.operations : []) as BatchEditOperation[];
+        const reason = typeof opts.args.reason === 'string' ? opts.args.reason : 'Agent atomic edit';
+        output = {
+          ...applyMultiFileTransaction({ operations, allowedDirs: [root], reason }),
+          source: 'server_sandbox',
+        };
+        if (!(output as { ok: boolean }).ok) {
+          throw new Error((output as { error?: string }).error || 'Atomic batch edit failed and rolled back.');
+        }
+        break;
+      }
+
+      case 'file_rollback': {
+        const txId = String(opts.args.transactionId ?? '');
+        output = rollbackTransaction(txId, [root]);
+        break;
+      }
+
+      case 'file_list_backups': {
+        output = listFileBackups([root]);
+        break;
+      }
+
+      case 'preview_scaffold': {
+        const name = String(opts.args.name ?? '');
+        const template = opts.args.template === 'react-vite' ? 'react-vite' : 'html';
+        const title = typeof opts.args.title === 'string' ? opts.args.title : undefined;
+        output = scaffoldProjectTemplate({ name, template, title, allowedDirs: [root] });
         break;
       }
 
@@ -1030,7 +1334,11 @@ export async function executeTool(opts: {
       default:
         throw new Error(`Tool "${tool.id}" is not implemented.`);
     }
+    return output;
+  };
 
+  try {
+    const output = await withToolTimeout(runInternal(), effectiveTimeout, tool.id);
     const durationMs = Date.now() - startedAt;
     logToolExecution({
       taskId: opts.taskId,

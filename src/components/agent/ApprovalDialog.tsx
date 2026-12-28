@@ -1,4 +1,5 @@
 import { ShieldAlert, X } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import type { PendingApproval } from '../../types/novair';
 
 interface ApprovalDialogProps {
@@ -7,6 +8,7 @@ interface ApprovalDialogProps {
 }
 
 export function ApprovalDialog({ approval, onDecision }: ApprovalDialogProps) {
+  const { t } = useI18n();
   if (!approval) return null;
 
   return (
@@ -24,10 +26,13 @@ export function ApprovalDialog({ approval, onDecision }: ApprovalDialogProps) {
             </div>
             <div>
               <h2 id="approval-title" className="font-display text-base font-semibold text-[var(--novair-text)]">
-                Permission Required
+                {t.approval.title}
               </h2>
               <p className="text-xs text-[var(--novair-text-secondary)]">
-                {approval.toolName} · {approval.permissionLevel} operation
+                <span className="ltr-isolate font-mono" dir="ltr">
+                  {approval.toolName}
+                </span>{' '}
+                · {t.approval.operationSuffix}: {approval.permissionLevel}
               </p>
             </div>
           </div>
@@ -50,19 +55,23 @@ export function ApprovalDialog({ approval, onDecision }: ApprovalDialogProps) {
             <div className="space-y-1.5 rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)] p-3 text-xs">
               {approval.commandLine && (
                 <div>
-                  <span className="text-[var(--novair-text-muted)]">Command: </span>
-                  <code className="font-mono text-[var(--novair-accent)]">$ {approval.commandLine}</code>
+                  <span className="text-[var(--novair-text-muted)]">{t.approval.command} </span>
+                  <code dir="ltr" className="ltr-isolate font-mono text-[var(--novair-accent)]">
+                    $ {approval.commandLine}
+                  </code>
                 </div>
               )}
               {approval.cwd && (
                 <div>
-                  <span className="text-[var(--novair-text-muted)]">Working Directory: </span>
-                  <code className="font-mono text-[var(--novair-text)]">{approval.cwd}</code>
+                  <span className="text-[var(--novair-text-muted)]">{t.approval.workingDir} </span>
+                  <code dir="ltr" className="ltr-isolate font-mono text-[var(--novair-text)]">
+                    {approval.cwd}
+                  </code>
                 </div>
               )}
               {approval.reason && (
                 <div>
-                  <span className="text-[var(--novair-text-muted)]">Reason: </span>
+                  <span className="text-[var(--novair-text-muted)]">{t.approval.reason} </span>
                   <span className="text-[var(--novair-text-secondary)]">{approval.reason}</span>
                 </div>
               )}
@@ -71,8 +80,13 @@ export function ApprovalDialog({ approval, onDecision }: ApprovalDialogProps) {
 
           {approval.diffPreview && (
             <div>
-              <div className="mb-1.5 text-xs font-medium text-[var(--novair-text-secondary)]">Diff Preview</div>
-              <pre className="max-h-48 overflow-auto rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--novair-text)]">
+              <div className="mb-1.5 text-xs font-medium text-[var(--novair-text-secondary)]">
+                {t.approval.diffPreview}
+              </div>
+              <pre
+                dir="ltr"
+                className="ltr-isolate max-h-48 overflow-auto rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--novair-text)]"
+              >
                 {approval.diffPreview.split('\n').map((line, i) => (
                   <div
                     key={i}
@@ -92,8 +106,13 @@ export function ApprovalDialog({ approval, onDecision }: ApprovalDialogProps) {
           )}
 
           <div>
-            <div className="mb-1.5 text-xs font-medium text-[var(--novair-text-secondary)]">Requested Parameters</div>
-            <pre className="max-h-40 overflow-auto rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)] p-3 font-mono text-xs text-[var(--novair-text-secondary)]">
+            <div className="mb-1.5 text-xs font-medium text-[var(--novair-text-secondary)]">
+              {t.approval.requestedParams}
+            </div>
+            <pre
+              dir="ltr"
+              className="ltr-isolate max-h-40 overflow-auto rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)] p-3 font-mono text-xs text-[var(--novair-text-secondary)]"
+            >
               {JSON.stringify(approval.arguments, null, 2)}
             </pre>
           </div>
@@ -105,14 +124,14 @@ export function ApprovalDialog({ approval, onDecision }: ApprovalDialogProps) {
             onClick={() => onDecision(approval.approvalId, false)}
             className="rounded-lg border border-[var(--novair-border)] px-4 py-2 text-xs font-medium text-[var(--novair-text-secondary)] transition-colors hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)]"
           >
-            Deny
+            {t.approval.deny}
           </button>
           <button
             type="button"
             onClick={() => onDecision(approval.approvalId, true)}
             className="rounded-lg bg-[var(--novair-accent-strong)] px-4 py-2 text-xs font-semibold text-[var(--novair-accent-fg)] transition-opacity hover:opacity-90"
           >
-            Approve &amp; Run
+            {t.approval.approveAndRun}
           </button>
         </div>
       </div>

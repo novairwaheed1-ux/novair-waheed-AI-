@@ -27,7 +27,7 @@ const DEFAULT_DB_PATH = process.env.NOVAIR_DB_PATH || path.resolve(process.cwd()
 
 export const DEFAULT_SETTINGS: NovairSettings = {
   theme: 'dark',
-  language: 'en',
+  language: 'ar',
   compactMode: false,
   launchOpenLastChat: false,
   ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
@@ -184,6 +184,15 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_tasks_conversation ON tasks(conversation_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_task_steps_task ON task_steps(task_id, step_order ASC);
       CREATE INDEX IF NOT EXISTS idx_tool_exec_time ON tool_executions(executed_at DESC);
+    `,
+  },
+  {
+    version: 2,
+    name: 'default_arabic_language',
+    sql: `
+      UPDATE settings
+      SET value_json = '"ar"'
+      WHERE key = 'language' AND value_json = '"en"';
     `,
   },
 ];
@@ -457,7 +466,7 @@ export function createConversation(input?: {
   const db = getDb();
   const now = new Date().toISOString();
   const id = input?.id || crypto.randomUUID();
-  const title = (input?.title || 'New Conversation').trim().slice(0, 140) || 'New Conversation';
+  const title = (input?.title || 'محادثة جديدة').trim().slice(0, 140) || 'محادثة جديدة';
   const projectId = input?.projectId ?? null;
   const modelMode = input?.modelMode ?? 'auto';
 
@@ -1289,6 +1298,22 @@ export function getDiagnostics(environment: 'cloud_preview' | 'local_dev' | 'tau
     sqliteSizeBytes = 0;
   }
 
+  const workspaceRoot = path.resolve(process.env.NOVAIR_WORKSPACE_ROOT || process.cwd());
+  const configuredAllowedDirs = Array.from(
+    new Set(
+      (process.env.NOVAIR_ALLOWED_DIRS || '.')
+        .split(',')
+        .map((d) => d.trim())
+        .filter(Boolean)
+        .map((d) => path.resolve(d)),
+    ),
+  );
+  const parsedAgentPort = Number(process.env.NOVAIR_AGENT_PORT);
+  const localAgentPort =
+    Number.isInteger(parsedAgentPort) && parsedAgentPort > 0 && parsedAgentPort <= 65535
+      ? parsedAgentPort
+      : 47719;
+
   return {
     runtime: 'browser-express',
     environment,
@@ -1306,6 +1331,66 @@ export function getDiagnostics(environment: 'cloud_preview' | 'local_dev' | 'tau
       memories: count('memories'),
       tasks: count('tasks'),
       toolExecutions: count('tool_executions'),
+    },
+    securityPolicy: {
+      workspaceRoot,
+      allowedDirectories: configuredAllowedDirs,
+      localAgentUrl: `http://127.0.0.1:${localAgentPort}`,
+      toolCount: 32,
+      allowedTerminalCommands: [
+        'npm',
+        'npx',
+        'node',
+        'git',
+        'tsx',
+        'tsc',
+        'vite',
+        'cargo',
+        'rustc',
+        'python3',
+        'pytest',
+        'ls',
+        'pwd',
+        'head',
+        'tail',
+        'grep',
+        'rg',
+        'which',
+      ],
+      blockedTerminalCommands: [
+        'sudo',
+        'su',
+        'doas',
+        'rm',
+        'rmdir',
+        'chmod',
+        'chown',
+        'kill',
+        'killall',
+        'pkill',
+        'mkfs',
+        'dd',
+        'shutdown',
+        'reboot',
+        'sh',
+        'bash',
+        'zsh',
+        'fish',
+        'csh',
+        'eval',
+        'curl',
+        'wget',
+      ],
+      blockedSegments: ['node_modules', '.git', '.ssh', '.aws', '.gnupg', 'keychains', 'cookies', 'dist', 'target'],
+      blockedFiles: ['.env*', '*.pem', '*.key', '*.p12', 'id_rsa*', 'id_ed25519*', 'novair.db*', 'credentials.json', '.netrc'],
+      guardrails: [
+        'Local Agent binds strictly to 127.0.0.1:47719 with Origin/PNA filtering and in-memory one-time Bearer pairing.',
+        'Non-root process enforcement: Local Agent refuses to start as root (UID 0).',
+        'Shell-free command spawning (shell: false) with an 18-command allowlist and shell metacharacter rejection.',
+        'Workspace path confinement with symlink traversal checks and automatic secret-file exclusion.',
+        'Diff previews and timestamped .novair-backups/ snapshots before file modifications.',
+        'Playwright browser automation halts immediately on CAPTCHA or password walls.',
+      ],
     },
   };
 }

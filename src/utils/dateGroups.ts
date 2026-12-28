@@ -1,13 +1,19 @@
+import type { AppLanguage } from '../i18n/translations';
+import { TRANSLATIONS } from '../i18n/translations';
 import type { Conversation } from '../types/novair';
 
 export type DateBucket = 'Today' | 'Yesterday' | 'Previous 7 Days' | 'Older';
 
 export interface GroupedConversations {
-  label: DateBucket;
+  bucket: DateBucket;
+  label: string;
   items: Conversation[];
 }
 
-export function groupConversationsByDate(conversations: Conversation[]): GroupedConversations[] {
+export function groupConversationsByDate(
+  conversations: Conversation[],
+  language: AppLanguage = 'ar',
+): GroupedConversations[] {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const oneDayMs = 86_400_000;
@@ -34,10 +40,18 @@ export function groupConversationsByDate(conversations: Conversation[]): Grouped
     }
   }
 
+  const labels = TRANSLATIONS[language].sidebar;
+  const labelMap: Record<DateBucket, string> = {
+    Today: labels.dateToday,
+    Yesterday: labels.dateYesterday,
+    'Previous 7 Days': labels.dateLast7Days,
+    Older: labels.dateOlder,
+  };
+
   const order: DateBucket[] = ['Today', 'Yesterday', 'Previous 7 Days', 'Older'];
   return order
-    .filter((label) => buckets[label].length > 0)
-    .map((label) => ({ label, items: buckets[label] }));
+    .filter((bucket) => buckets[bucket].length > 0)
+    .map((bucket) => ({ bucket, label: labelMap[bucket], items: buckets[bucket] }));
 }
 
 export function formatBytes(bytes: number): string {
@@ -48,8 +62,14 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(iso: string, language: AppLanguage = 'ar'): string {
   const diff = Date.now() - new Date(iso).getTime();
+  if (language === 'ar') {
+    if (diff < 60_000) return 'الآن';
+    if (diff < 3_600_000) return `منذ ${Math.floor(diff / 60_000)} د`;
+    if (diff < 86_400_000) return `منذ ${Math.floor(diff / 3_600_000)} س`;
+    return new Date(iso).toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' });
+  }
   if (diff < 60_000) return 'Just now';
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;

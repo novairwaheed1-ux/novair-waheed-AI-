@@ -69,20 +69,22 @@ export function listSpeechVoices(): SpeechSynthesisVoice[] {
 
 export function speakText(
   text: string,
-  opts?: { rate?: number; voiceName?: string; onStart?: () => void; onEnd?: () => void },
+  opts?: { rate?: number; voiceName?: string; language?: string; onStart?: () => void; onEnd?: () => void },
 ): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
   }
 
   window.speechSynthesis.cancel();
+  const isArabic = (opts?.language ?? 'ar').startsWith('ar');
   const clean = text
-    .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
+    .replace(/```[\s\S]*?```/g, isArabic ? ' تم تخطي مقطع الكود. ' : ' Code block omitted. ')
     .replace(/[#*_`>]/g, '')
     .trim();
   if (!clean) return false;
 
   const utterance = new SpeechSynthesisUtterance(clean);
+  utterance.lang = isArabic ? 'ar-SA' : 'en-US';
   utterance.rate = opts?.rate ?? 1.0;
 
   if (opts?.voiceName) {
@@ -114,7 +116,9 @@ export function createVoiceRecognizer(opts: {
   if (!Ctor) return null;
 
   const recognition = new Ctor();
-  recognition.lang = opts.lang || 'en-US';
+  const targetLang = opts.lang || 'ar-EG';
+  const isArabic = targetLang.startsWith('ar');
+  recognition.lang = targetLang;
   recognition.continuous = true;
   recognition.interimResults = true;
 
@@ -132,10 +136,16 @@ export function createVoiceRecognizer(opts: {
   recognition.onerror = (ev) => {
     const msg =
       ev.error === 'not-allowed'
-        ? 'Microphone permission denied. Allow microphone access in browser or macOS System Settings.'
+        ? isArabic
+          ? 'تم رفض إذن الميكروفون. يرجى السماح بالوصول للميكروفون من إعدادات المتصفح أو النظام.'
+          : 'Microphone permission denied. Allow microphone access in browser or macOS System Settings.'
         : ev.error === 'no-speech'
-          ? 'No speech detected.'
-          : `Speech recognition error: ${ev.error}`;
+          ? isArabic
+            ? 'لم يتم اكتشاف صوت.'
+            : 'No speech detected.'
+          : isArabic
+            ? `خطأ في التعرف على الصوت: ${ev.error}`
+            : `Speech recognition error: ${ev.error}`;
     opts.onError(msg);
   };
 

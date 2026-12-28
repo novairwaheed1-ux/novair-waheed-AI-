@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { useI18n } from '../../i18n/I18nContext';
 
 interface CodeBlockProps {
   language: string;
@@ -20,6 +21,7 @@ function isSafeHref(href?: string): boolean {
 }
 
 function CodeBlock({ language, code }: CodeBlockProps) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   const highlightedParts = useMemo(() => {
@@ -116,7 +118,7 @@ function CodeBlock({ language, code }: CodeBlockProps) {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)]">
+    <div dir="ltr" className="ltr-isolate my-3 overflow-hidden rounded-xl border border-[var(--novair-border)] bg-[var(--novair-bg)]">
       <div className="flex items-center justify-between border-b border-[var(--novair-border-subtle)] bg-[var(--novair-surface)] px-3.5 py-2 text-xs text-[var(--novair-text-secondary)]">
         <span className="font-mono lowercase">{language || 'code'}</span>
         <button
@@ -125,7 +127,7 @@ function CodeBlock({ language, code }: CodeBlockProps) {
           className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[var(--novair-text-secondary)] transition-colors hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)] whitespace-nowrap shrink-0"
         >
           {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          <span>{copied ? t.common.copied : t.common.copy}</span>
         </button>
       </div>
       <pre className="overflow-x-auto p-3.5 text-[13px] leading-relaxed font-mono">
@@ -143,7 +145,7 @@ interface MarkdownRendererProps {
 export function MarkdownRenderer({ content, streaming = false }: MarkdownRendererProps) {
   return (
     <div
-      className={`prose-novair text-[15px] leading-[1.68] text-[var(--novair-text)] ${
+      className={`prose-novair text-[15px] leading-[1.72] text-[var(--novair-text)] ${
         streaming ? 'streaming-cursor' : ''
       }`}
     >
@@ -166,9 +168,9 @@ export function MarkdownRenderer({ content, streaming = false }: MarkdownRendere
             </h3>
           ),
           p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
-          ul: ({ children }) => <ul className="mb-3 ml-5 list-disc space-y-1.5 last:mb-0">{children}</ul>,
-          ol: ({ children }) => <ol className="mb-3 ml-5 list-decimal space-y-1.5 last:mb-0">{children}</ol>,
-          li: ({ children }) => <li className="pl-1">{children}</li>,
+          ul: ({ children }) => <ul className="mb-3 ms-5 list-disc space-y-1.5 last:mb-0">{children}</ul>,
+          ol: ({ children }) => <ol className="mb-3 ms-5 list-decimal space-y-1.5 last:mb-0">{children}</ol>,
+          li: ({ children }) => <li className="ps-1">{children}</li>,
           blockquote: ({ children }) => (
             <blockquote className="my-3 rounded-lg border border-[var(--novair-border)] bg-[var(--novair-surface)] px-4 py-2.5 text-[var(--novair-text-secondary)]">
               {children}
@@ -189,7 +191,7 @@ export function MarkdownRenderer({ content, streaming = false }: MarkdownRendere
             ),
           table: ({ children }) => (
             <div className="my-3 overflow-x-auto rounded-lg border border-[var(--novair-border)]">
-              <table className="w-full border-collapse text-left text-sm">{children}</table>
+              <table className="w-full border-collapse text-start text-sm">{children}</table>
             </div>
           ),
           thead: ({ children }) => (
@@ -209,7 +211,10 @@ export function MarkdownRenderer({ content, streaming = false }: MarkdownRendere
               return <CodeBlock language={match?.[1] || ''} code={text} />;
             }
             return (
-              <code className="rounded bg-[var(--novair-elevated)] px-1.5 py-0.5 font-mono text-[13px] text-[var(--novair-accent)]">
+              <code
+                dir="ltr"
+                className="ltr-isolate rounded bg-[var(--novair-elevated)] px-1.5 py-0.5 font-mono text-[13px] text-[var(--novair-accent)]"
+              >
                 {children}
               </code>
             );

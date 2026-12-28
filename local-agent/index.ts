@@ -4,20 +4,31 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { AgentPermissions, LocalAgentStatus } from '../src/types/novair.js';
+import type { AgentPermissions, BatchEditOperation, LocalAgentStatus } from '../src/types/novair.js';
 import { checkMacAppRunning, listInstalledMacApps, openMacApplication } from './apps.js';
 import { LocalBrowserController } from './browser.js';
 import {
   analyzeProjectStructure,
+  applyMultiFileTransaction,
+  copyProjectFile,
   createProjectDirectory,
   createProjectFile,
+  deleteProjectFile,
   findErrorRelatedFiles,
   listDirectory,
+  listFileBackups,
+  listWorkspaceTree,
   previewOrEditProjectFile,
+  readMultipleProjectFiles,
   readProjectFile,
+  renameOrMovePath,
+  restoreFileBackup,
+  rollbackTransaction,
+  searchFilesByName,
   searchInProject,
 } from './files.js';
 import { AgentPermissionManager } from './permissions.js';
+import { PreviewEngineManager, scaffoldProjectTemplate } from './preview.js';
 import { AgentAuthManager, applyStrictCors, ensureNonRootProcess, isOriginAllowed } from './security.js';
 import { TerminalProcessManager } from './terminal.js';
 
@@ -30,7 +41,12 @@ export interface LocalAgentInstance {
 export async function startLocalAgent(customPort?: number): Promise<LocalAgentInstance> {
   ensureNonRootProcess();
 
-  const port = customPort ?? Number(process.env.NOVAIR_AGENT_PORT || 47719);
+  const parsedEnvPort = Number(process.env.NOVAIR_AGENT_PORT);
+  const envPort =
+    Number.isInteger(parsedEnvPort) && parsedEnvPort > 0 && parsedEnvPort <= 65535
+      ? parsedEnvPort
+      : 47719;
+  const port = customPort ?? envPort;
   const startedAt = Date.now();
   const authManager = new AgentAuthManager();
   const permissionManager = new AgentPermissionManager();
@@ -48,6 +64,10 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
 
   const terminalManager = new TerminalProcessManager((evt) => {
     broadcast(evt);
+  }, 'local_agent');
+
+  const previewManager = new PreviewEngineManager('local_agent', (reloadEvent) => {
+    broadcast({ type: 'preview_reload', ...reloadEvent });
   });
 
   const buildStatus = (): LocalAgentStatus => ({
@@ -71,7 +91,6 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
   app.use(express.json({ limit: '10mb' }));
   app.use(applyStrictCors);
 
-  // Public local health probe (no tokens, secrets, or sensitive details exposed)
   app.get('/agent/health', (_req, res) => {
     res.json({
       ok: true,
@@ -84,7 +103,6 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     });
   });
 
-  // One-time pairing exchange -> returns session Bearer token kept in browser memory
   app.post('/agent/pair', (req, res) => {
     const code = String(req.body?.pairingCode ?? '');
     if (!code.trim()) {
@@ -103,7 +121,6 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     });
   });
 
-  // Strict Bearer Authentication middleware for all operational endpoints
   const requireAuth: express.RequestHandler = (req, res, next) => {
     if (!authManager.verifyBearer(req.headers.authorization)) {
       res.status(401).json({ error: 'Unauthorized. Pair NOVAIR Local Agent first.' });
@@ -151,7 +168,7 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     }
   });
 
-  // --- Terminal Control Routes ---
+  // --- Terminal Control & Interactive Multi-Session Routes ---
   app.post('/agent/terminal/exec', async (req, res) => {
     try {
       permissionManager.assertAllowed('terminalExecution', 'executing local terminal commands');
@@ -224,6 +241,97 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     }
   });
 
+  app.get('/agent/terminal/sessions', (_req, res) => {
+    try {
+      const perms = permissionManager.getPermissions();
+      if (!perms.readOnly && !perms.terminalExecution) {
+        res.status(403).json({ error: 'Permission "readOnly" or "terminalExecution" is required.' });
+        return;
+      }
+      res.json({ sessions: terminalManager.listSessions() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to list terminal sessions' });
+    }
+  });
+
+  app.post('/agent/terminal/sessions', (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'creating interactive terminal session');
+      const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
+      const cwd = typeof req.body?.cwd === 'string' ? req.body.cwd : '.';
+      const session = terminalManager.createSession({
+        title,
+        cwd,
+        allowedDirectories: permissionManager.getAllowedDirectories(),
+      });
+      res.json({ ok: true, session });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create terminal session';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/terminal/sessions/:id/exec', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'running command in terminal session');
+      const commandLine = String(req.body?.commandLine ?? '');
+      const background = Boolean(req.body?.background);
+      const timeoutMs = typeof req.body?.timeoutMs === 'number' ? req.body.timeoutMs : undefined;
+      const result = await terminalManager.runInSession({
+        sessionId: req.params.id,
+        commandLine,
+        allowedDirectories: permissionManager.getAllowedDirectories(),
+        background,
+        timeoutMs,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Command execution failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/terminal/sessions/:id/input', (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'sending stdin to terminal session');
+      const sent = terminalManager.sendSessionStdin(req.params.id, String(req.body?.text ?? ''));
+      if (!sent) {
+        res.status(400).json({ error: 'No active running process accepting stdin in this session.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send input';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/terminal/sessions/:id/stop', (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'stopping terminal session process');
+      const session = terminalManager.stopSession(req.params.id);
+      if (!session) {
+        res.status(404).json({ error: 'Terminal session not found.' });
+        return;
+      }
+      res.json({ ok: true, session });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to stop session';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.delete('/agent/terminal/sessions/:id', (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'closing terminal session');
+      const closed = terminalManager.closeSession(req.params.id);
+      res.json({ ok: closed });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to close session';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
   // --- macOS Application Control Routes ---
   app.get('/agent/apps', (_req, res) => {
     try {
@@ -263,6 +371,94 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
       res.json({ ok: true, ...result });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to open application';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  // --- Live Project Preview Engine Routes ---
+  app.get('/agent/preview/list', (req, res) => {
+    try {
+      permissionManager.assertAllowed('readOnly', 'listing live preview servers');
+      const baseDir = typeof req.query.baseDir === 'string' ? req.query.baseDir : undefined;
+      res.json({
+        running: previewManager.listPreviews(),
+        folders: previewManager.listAvailableProjectFolders(permissionManager.getAllowedDirectories(), baseDir),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to list previews';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/preview/scaffold', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'scaffolding starter preview project');
+      const name = String(req.body?.name ?? 'novair-app');
+      const template = req.body?.template === 'react-vite' ? 'react-vite' : 'html';
+      const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json({
+        ok: true,
+        ...scaffoldProjectTemplate({
+          name,
+          template,
+          title,
+          allowedDirs: permissionManager.getAllowedDirectories(),
+          baseDir,
+        }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Scaffold failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/preview/start', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'starting live project preview server');
+      const projectPath = String(req.body?.projectPath ?? 'previews/demo');
+      const name = typeof req.body?.name === 'string' ? req.body.name : undefined;
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      const preview = await previewManager.startPreview({
+        projectPath,
+        name,
+        allowedDirs: permissionManager.getAllowedDirectories(),
+        baseDir,
+      });
+      res.json({ ok: true, preview });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to start preview server';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/preview/stop', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'stopping live preview server');
+      const preview = await previewManager.stopPreview(String(req.body?.id ?? ''));
+      if (!preview) {
+        res.status(404).json({ error: 'Preview server not found.' });
+        return;
+      }
+      res.json({ ok: true, preview });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to stop preview';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/preview/restart', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('terminalExecution', 'restarting live preview server');
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      const preview = await previewManager.restartPreview(
+        String(req.body?.id ?? ''),
+        permissionManager.getAllowedDirectories(),
+        baseDir,
+      );
+      res.json({ ok: true, preview });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to restart preview';
       res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
     }
   });
@@ -333,6 +529,128 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     }
   });
 
+  app.post('/agent/browser/scroll', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'scrolling browser page');
+      const direction = (req.body?.direction as 'up' | 'down' | 'top' | 'bottom') || 'down';
+      const amount = typeof req.body?.amount === 'number' ? req.body.amount : 600;
+      const result = await browserController.scrollPage(direction, amount);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Scroll failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.get('/agent/browser/inspect', async (_req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'inspecting browser DOM & errors');
+      const result = await browserController.inspectDom();
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'DOM inspection failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/wait', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'waiting for element in browser');
+      const selector = String(req.body?.selector ?? '');
+      const timeoutMs = typeof req.body?.timeoutMs === 'number' ? req.body.timeoutMs : 8000;
+      const result = await browserController.waitForElement(selector, timeoutMs);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Wait failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.get('/agent/browser/tabs', async (_req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'listing browser tabs');
+      res.json({ ok: true, tabs: await browserController.listTabs() });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to list tabs';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/tabs/new', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'opening new browser tab');
+      const url = typeof req.body?.url === 'string' ? req.body.url : undefined;
+      res.json({ ok: true, tabs: await browserController.newTab(url) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to open tab';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/tabs/switch', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'switching browser tab');
+      const index = Number(req.body?.index ?? 0);
+      res.json({ ok: true, tabs: await browserController.switchTab(index) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to switch tab';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/tabs/close', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'closing browser tab');
+      const index = Number(req.body?.index ?? 0);
+      res.json({ ok: true, tabs: await browserController.closeTab(index) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to close tab';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/back', async (_req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'navigating browser back');
+      res.json({ ok: true, ...(await browserController.goBack()) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Back failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/forward', async (_req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'navigating browser forward');
+      res.json({ ok: true, ...(await browserController.goForward()) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Forward failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/browser/viewport', async (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'changing browser viewport');
+      const preset = (req.body?.preset as 'desktop' | 'tablet' | 'mobile') || 'desktop';
+      res.json({ ok: true, viewport: await browserController.setViewport(preset) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Viewport change failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.get('/agent/browser/errors', (req, res) => {
+    try {
+      permissionManager.assertAllowed('browserControl', 'reading browser console errors');
+      const clear = req.query.clear === 'true';
+      res.json({ ok: true, errors: browserController.getErrors(clear) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to fetch errors';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
   app.post('/agent/browser/screenshot', async (_req, res) => {
     try {
       permissionManager.assertAllowed('browserControl', 'capturing browser screenshots');
@@ -356,7 +674,7 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     }
   });
 
-  // --- Local Project File System Routes ---
+  // --- Local Project File System, Batch Transactions & Backups Routes ---
   app.get('/agent/files/list', (req, res) => {
     try {
       permissionManager.assertAllowed('readOnly', 'listing project directory');
@@ -365,6 +683,19 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
       res.json(listDirectory(relPath, permissionManager.getAllowedDirectories(), baseDir));
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to list directory';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.get('/agent/files/tree', (req, res) => {
+    try {
+      permissionManager.assertAllowed('readOnly', 'listing project workspace tree');
+      const relPath = typeof req.query.path === 'string' ? req.query.path : '.';
+      const maxDepth = Number(req.query.maxDepth ?? 4);
+      const baseDir = typeof req.query.baseDir === 'string' ? req.query.baseDir : undefined;
+      res.json(listWorkspaceTree(relPath, maxDepth, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load tree';
       res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
     }
   });
@@ -378,6 +709,30 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
       res.json(readProjectFile(relPath, permissionManager.getAllowedDirectories(), baseDir));
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to read file';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/files/read-multiple', (req, res) => {
+    try {
+      permissionManager.assertAllowed('readOnly', 'reading multiple files');
+      const paths = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : [];
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json(readMultipleProjectFiles(paths, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to read files';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.get('/agent/files/search-names', (req, res) => {
+    try {
+      permissionManager.assertAllowed('readOnly', 'searching files by name');
+      const pattern = String(req.query.pattern ?? '');
+      const baseDir = typeof req.query.baseDir === 'string' ? req.query.baseDir : undefined;
+      res.json(searchFilesByName(pattern, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Filename search failed';
       res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
     }
   });
@@ -471,12 +826,106 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     }
   });
 
+  app.post('/agent/files/rename', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'renaming or moving files');
+      const from = String(req.body?.from ?? '');
+      const to = String(req.body?.to ?? '');
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json(renameOrMovePath(from, to, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Rename failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/files/copy', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'copying files');
+      const from = String(req.body?.from ?? '');
+      const to = String(req.body?.to ?? '');
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json(copyProjectFile(from, to, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Copy failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/files/delete', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'deleting files');
+      const relPath = String(req.body?.path ?? '');
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json(deleteProjectFile(relPath, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Delete failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/files/batch', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'applying atomic multi-file changes');
+      const operations = (Array.isArray(req.body?.operations) ? req.body.operations : []) as BatchEditOperation[];
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+      res.json(
+        applyMultiFileTransaction({
+          operations,
+          allowedDirs: permissionManager.getAllowedDirectories(),
+          baseDir,
+          reason,
+        }),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Batch transaction failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/files/rollback', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'rolling back batch transaction');
+      const transactionId = String(req.body?.transactionId ?? '');
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json(rollbackTransaction(transactionId, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Rollback failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.get('/agent/files/backups', (req, res) => {
+    try {
+      permissionManager.assertAllowed('readOnly', 'listing file backups and transactions');
+      const baseDir = typeof req.query.baseDir === 'string' ? req.query.baseDir : undefined;
+      res.json(listFileBackups(permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to list backups';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/agent/files/restore', (req, res) => {
+    try {
+      permissionManager.assertAllowed('fileEditing', 'restoring file backup');
+      const backupId = String(req.body?.backupId ?? '');
+      const baseDir = typeof req.body?.baseDir === 'string' ? req.body.baseDir : undefined;
+      res.json(restoreFileBackup(backupId, permissionManager.getAllowedDirectories(), baseDir));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Restore failed';
+      res.status(msg.startsWith('Permission ') ? 403 : 400).json({ error: msg });
+    }
+  });
+
   // --- Graceful Stop Endpoint ---
   let stopping = false;
   const stopServer = async () => {
     if (stopping) return;
     stopping = true;
     terminalManager.stopAll();
+    await previewManager.stopAll();
     await browserController.close();
     for (const ws of authenticatedSockets) {
       ws.close();
@@ -555,7 +1004,6 @@ export async function startLocalAgent(customPort?: number): Promise<LocalAgentIn
     });
   });
 
-  // Strictly bind to loopback 127.0.0.1 only (never 0.0.0.0)
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {

@@ -1,7 +1,9 @@
 import {
   Activity,
   AlertCircle,
+  Code2,
   Info,
+  Languages,
   Laptop,
   PanelLeftOpen,
   Plus,
@@ -19,8 +21,11 @@ import { MemoryModal } from './components/modals/MemoryModal';
 import { SearchModal } from './components/modals/SearchModal';
 import { ToolsModal } from './components/modals/ToolsModal';
 import { ProjectsModal } from './components/projects/ProjectsModal';
-import { SettingsModal } from './components/settings/SettingsModal';
+import { SettingsModal, type SettingsSection } from './components/settings/SettingsModal';
 import { Sidebar } from './components/sidebar/Sidebar';
+import { WorkspaceStudio } from './components/studio/WorkspaceStudio';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
+import { normalizeLanguage } from './i18n/translations';
 import { novairApi, streamChat } from './services/api';
 import { localAgentClient } from './services/localAgentClient';
 import {
@@ -43,35 +48,72 @@ import type {
   PendingApproval,
   Project,
   ToolExecutionRecord,
+  WorkspaceStudioTab,
 } from './types/novair';
 
+const DEFAULT_SETTINGS_STATE: NovairSettings = {
+  theme: 'dark',
+  language: 'ar',
+  compactMode: false,
+  launchOpenLastChat: false,
+  ollamaBaseUrl: 'http://localhost:11434',
+  defaultModelMode: 'auto',
+  autoRoutingEnabled: true,
+  temperature: 0.4,
+  numCtx: 32768,
+  keepAlive: '10m',
+  memoryEnabled: true,
+  autoSummarizeChats: true,
+  voiceInputEnabled: true,
+  voiceOutputEnabled: false,
+  voiceRate: 1.0,
+  voiceName: '',
+  permissionPosture: 'balanced',
+  localOnlyMode: false,
+  webSearchEnabled: true,
+};
+
 export default function App() {
+  const [settings, setSettings] = useState<NovairSettings>(() => {
+    let savedLang = 'ar';
+    try {
+      const cached = localStorage.getItem('novair.lang');
+      if (cached) savedLang = normalizeLanguage(cached);
+    } catch {
+      // Ignore storage access failure
+    }
+    return { ...DEFAULT_SETTINGS_STATE, language: savedLang };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('novair.lang', normalizeLanguage(settings.language));
+    } catch {
+      // Ignore storage access failure
+    }
+  }, [settings.language]);
+
+  return (
+    <I18nProvider language={settings.language}>
+      <NovairWorkspaceShell settings={settings} setSettings={setSettings} />
+    </I18nProvider>
+  );
+}
+
+function NovairWorkspaceShell({
+  settings,
+  setSettings,
+}: {
+  settings: NovairSettings;
+  setSettings: React.Dispatch<React.SetStateAction<NovairSettings>>;
+}) {
+  const { language, t } = useI18n();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
   const [activityOpen, setActivityOpen] = useState(false);
-
-  const [settings, setSettings] = useState<NovairSettings>({
-    theme: 'dark',
-    language: 'en',
-    compactMode: false,
-    launchOpenLastChat: false,
-    ollamaBaseUrl: 'http://localhost:11434',
-    defaultModelMode: 'auto',
-    autoRoutingEnabled: true,
-    temperature: 0.4,
-    numCtx: 32768,
-    keepAlive: '10m',
-    memoryEnabled: true,
-    autoSummarizeChats: true,
-    voiceInputEnabled: true,
-    voiceOutputEnabled: false,
-    voiceRate: 1.0,
-    voiceName: '',
-    permissionPosture: 'balanced',
-    localOnlyMode: false,
-    webSearchEnabled: true,
-  });
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioTab, setStudioTab] = useState<WorkspaceStudioTab>('files');
 
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -110,8 +152,14 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
+
+  const openSettingsAt = useCallback((section: SettingsSection = 'general') => {
+    setSettingsSection(section);
+    setSettingsModalOpen(true);
+  }, []);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isRecording, setIsRecording] = useState(false);
@@ -216,12 +264,15 @@ export default function App() {
     };
   }, []);
 
-  // Cmd+K shortcut for search
+  // Cmd+K shortcut for search & Cmd+J shortcut for Workspace Studio
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setStudioOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handler);
@@ -516,7 +567,13 @@ export default function App() {
             },
             onMemorySaved: (saved) => {
               pushToast(
-                saved.deduplicated ? 'Memory already stored' : 'Saved to long-term memory',
+                saved.deduplicated
+                  ? language === 'ar'
+                    ? 'الذاكرة محفوظة مسبقاً'
+                    : 'Memory already stored'
+                  : language === 'ar'
+                    ? 'تم الحفظ في الذاكرة طويلة المدى'
+                    : 'Saved to long-term memory',
                 'pink',
               );
             },
@@ -547,6 +604,7 @@ export default function App() {
                 speakText(data.message.content, {
                   rate: settings.voiceRate,
                   voiceName: settings.voiceName,
+                  language: settings.language,
                   onEnd: () => setSpeakingMessageId(null),
                 });
               }
@@ -700,10 +758,11 @@ export default function App() {
       speakText(msg.content, {
         rate: settings.voiceRate,
         voiceName: settings.voiceName,
+        language: settings.language,
         onEnd: () => setSpeakingMessageId(null),
       });
     },
-    [settings.voiceName, settings.voiceRate, speakingMessageId],
+    [settings.language, settings.voiceName, settings.voiceRate, speakingMessageId],
   );
 
   const handleSuggestionPick = (item: SuggestedPromptItem) => {
@@ -759,64 +818,85 @@ export default function App() {
         onRenameConversation={async (id, title) => {
           await novairApi.updateConversation(id, { title });
           await refreshLists();
-          pushToast('Conversation renamed', 'neutral');
+          pushToast(language === 'ar' ? 'تمت إعادة تسمية المحادثة' : 'Conversation renamed', 'neutral');
         }}
         onToggleSaveConversation={async (id, saved) => {
           await novairApi.updateConversation(id, { saved });
           await refreshLists();
-          pushToast(saved ? 'Conversation saved' : 'Removed from saved', 'neutral');
+          pushToast(
+            saved
+              ? language === 'ar'
+                ? 'تم حفظ المحادثة'
+                : 'Conversation saved'
+              : language === 'ar'
+                ? 'تمت الإزالة من المحفوظات'
+                : 'Removed from saved',
+            'neutral',
+          );
         }}
         onDeleteConversation={async (id) => {
           await novairApi.deleteConversation(id);
           if (activeConversationId === id) handleNewChat();
           await refreshLists();
-          pushToast('Conversation deleted', 'neutral');
+          pushToast(language === 'ar' ? 'تم حذف المحادثة' : 'Conversation deleted', 'neutral');
         }}
         onOpenSearch={() => setSearchOpen(true)}
-        onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenSettings={() => openSettingsAt('general')}
       />
 
       {/* Main Platform Surface */}
       <main className="flex min-w-0 flex-1 flex-col">
         {/* 3-Zone Top Navigation Bar */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--novair-border-subtle)] bg-[var(--novair-bg)]/95 px-4 backdrop-blur-sm">
-          {/* Left Zone: Sidebar Toggle + Brand / Active Title */}
+          {/* Start Zone: Sidebar Toggle + Brand / Active Title */}
           <div className="flex min-w-0 items-center gap-2.5">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                title="Open sidebar"
+                title={t.nav.openSidebar}
                 className="rounded-lg p-1.5 text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)]"
               >
-                <PanelLeftOpen className="h-4 w-4" />
+                <PanelLeftOpen className="h-4 w-4 rtl:rotate-180" />
               </button>
             )}
 
             <button
               type="button"
               onClick={handleNewChat}
-              className="flex min-w-0 items-center gap-2 text-left hover:opacity-90"
+              className="flex min-w-0 items-center gap-2 text-start hover:opacity-90"
             >
               {!sidebarOpen && <NovairMark size={20} className="shrink-0" />}
               <span className="truncate font-display text-sm font-semibold tracking-tight text-[var(--novair-text)]">
-                {activeConversation?.title || (activeProject ? activeProject.name : 'NOVAIR AI')}
+                {activeConversation?.title || (activeProject ? activeProject.name : t.common.brand)}
               </span>
             </button>
           </div>
 
-          {/* Center Zone: 4 Concise Single-Line Navigation Links */}
+          {/* Center Zone: Navigation Links */}
           <nav className="hidden md:flex items-center gap-5 text-xs font-medium text-[var(--novair-text-secondary)]">
             <button
               type="button"
               onClick={handleNewChat}
               className={`whitespace-nowrap shrink-0 transition-colors ${
-                messages.length === 0
-                  ? 'text-[var(--novair-accent)]'
-                  : 'hover:text-[var(--novair-text)]'
+                messages.length === 0 ? 'text-[var(--novair-accent)]' : 'hover:text-[var(--novair-text)]'
               }`}
             >
-              Workspace
+              {t.nav.workspace}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStudioOpen((prev) => !prev);
+                setActivityOpen(false);
+              }}
+              title={t.nav.toggleStudioTitle}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                studioOpen ? 'text-[var(--novair-accent)]' : 'hover:text-[var(--novair-accent)]'
+              }`}
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span>{t.nav.studio}</span>
             </button>
             <button
               type="button"
@@ -824,36 +904,36 @@ export default function App() {
                 if (messages.length === 0) {
                   document.getElementById('novair-models-section')?.scrollIntoView({ behavior: 'smooth' });
                 } else {
-                  setSettingsModalOpen(true);
+                  openSettingsAt('models');
                 }
               }}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[var(--novair-text)]"
             >
-              Models
+              {t.nav.models}
             </button>
             <button
               type="button"
               onClick={() => setMemoryModalOpen(true)}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[var(--novair-accent)]"
             >
-              Memory
+              {t.nav.memory}
             </button>
             <button
               type="button"
               onClick={() => setToolsModalOpen(true)}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[var(--novair-pink)]"
             >
-              Tools
+              {t.nav.tools}
             </button>
           </nav>
 
-          {/* Right Zone: Connection Status, Activity & 1 Primary CTA */}
+          {/* End Zone: Connection Status, Language, Studio/Activity & Primary CTA */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void refreshOllamaStatus()}
               disabled={isRetryingOllama}
-              title="Retry Ollama connection"
+              title={t.nav.retryOllamaTitle}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[var(--novair-border-subtle)] bg-[var(--novair-surface)] px-2.5 py-1.5 text-xs text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <span
@@ -866,15 +946,17 @@ export default function App() {
                 }
               >
                 {ollamaStatus?.connected
-                  ? 'Ollama Ready'
+                  ? t.nav.ollamaReady
                   : ollamaStatus?.errorCode === 'CLOUD_PREVIEW_NO_LOCAL_OLLAMA'
-                    ? 'Cloud Preview'
-                    : ollamaStatus?.statusLabel || 'Checking Ollama'}
+                    ? t.nav.cloudPreview
+                    : ollamaStatus?.statusLabel || t.nav.checkingOllama}
               </span>
               {activeModel && ollamaStatus?.connected && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono text-[11px] text-[var(--novair-text)]">{activeModel}</span>
+                  <span dir="ltr" className="ltr-isolate font-mono text-[11px] text-[var(--novair-text)]">
+                    {activeModel}
+                  </span>
                 </>
               )}
               <RefreshCw className={`h-3 w-3 opacity-70 ${isRetryingOllama ? 'animate-spin' : ''}`} />
@@ -882,8 +964,11 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActivityOpen(true)}
-              title="NOVAIR Local Agent connection status"
+              onClick={() => {
+                setActivityOpen(true);
+                setStudioOpen(false);
+              }}
+              title={t.nav.localAgentStatusTitle}
               className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-[var(--novair-border-subtle)] bg-[var(--novair-surface)] px-2.5 py-1.5 text-xs text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)] whitespace-nowrap shrink-0"
             >
               <Laptop
@@ -894,14 +979,49 @@ export default function App() {
                 }`}
               />
               <span>
-                {localAgentStatus.connected && localAgentStatus.authenticated ? 'Agent Linked' : 'Agent Offline'}
+                {localAgentStatus.connected && localAgentStatus.authenticated ? t.nav.agentLinked : t.nav.agentOffline}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActivityOpen((o) => !o)}
-              title="Toggle Activity & Agent panel"
+              onClick={() => {
+                const nextLang = language === 'ar' ? 'en' : 'ar';
+                void novairApi
+                  .updateSettings({ language: nextLang })
+                  .then((updated) => setSettings(updated))
+                  .catch(() => setSettings((prev) => ({ ...prev, language: nextLang })));
+              }}
+              title={t.settings.languageLabel}
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--novair-border-subtle)] bg-[var(--novair-surface)] px-2 py-1.5 text-xs font-medium text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)] hover:text-[var(--novair-text)] whitespace-nowrap shrink-0"
+            >
+              <Languages className="h-3.5 w-3.5" />
+              <span>{language === 'ar' ? 'EN' : 'ع'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setStudioOpen((o) => !o);
+                setActivityOpen(false);
+              }}
+              title={t.nav.toggleStudioTitle}
+              className={`inline-flex md:hidden items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                studioOpen
+                  ? 'bg-[var(--novair-hover)] text-[var(--novair-accent)]'
+                  : 'text-[var(--novair-text-secondary)] hover:bg-[var(--novair-hover)]'
+              }`}
+            >
+              <Code2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActivityOpen((o) => !o);
+                setStudioOpen(false);
+              }}
+              title={t.nav.toggleActivityTitle}
               className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 activityOpen
                   ? 'bg-[var(--novair-hover)] text-[var(--novair-text)]'
@@ -909,7 +1029,7 @@ export default function App() {
               }`}
             >
               <Activity className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Activity</span>
+              <span className="hidden lg:inline">{t.nav.activity}</span>
             </button>
 
             <button
@@ -918,7 +1038,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--novair-accent-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--novair-accent-fg)] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>New Chat</span>
+              <span>{t.nav.newChat}</span>
             </button>
           </div>
         </header>
@@ -928,9 +1048,7 @@ export default function App() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--novair-border-subtle)] bg-[var(--novair-surface)] px-4 py-2 text-xs text-[var(--novair-text-secondary)]">
             <div className="flex items-center gap-2 min-w-0">
               <Info className="h-3.5 w-3.5 shrink-0 text-[var(--novair-pink)]" />
-              <span className="truncate">
-                Local Ollama unavailable in cloud preview · All UI, SQLite memory, and tools stay operational; run locally on macOS for Ollama inference.
-              </span>
+              <span className="truncate">{t.banners.cloudPreviewBar}</span>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <button
@@ -939,14 +1057,14 @@ export default function App() {
                 disabled={isRetryingOllama}
                 className="font-medium text-[var(--novair-accent)] hover:underline disabled:opacity-50"
               >
-                {isRetryingOllama ? 'Checking...' : 'Retry Connection'}
+                {isRetryingOllama ? t.home.checking : t.home.retryConnection}
               </button>
               <button
                 type="button"
                 onClick={() => setPreviewNoticeDismissed(true)}
                 className="text-[var(--novair-text-muted)] hover:text-[var(--novair-text)]"
               >
-                Dismiss
+                {t.common.dismiss}
               </button>
             </div>
           </div>
@@ -966,17 +1084,17 @@ export default function App() {
                 disabled={isRetryingOllama}
                 className="font-medium text-amber-200 underline hover:text-white"
               >
-                {isRetryingOllama ? 'Retrying...' : 'Retry Connection'}
+                {isRetryingOllama ? t.home.checking : t.home.retryConnection}
               </button>
               <button
                 type="button"
-                onClick={() => setSettingsModalOpen(true)}
+                onClick={() => openSettingsAt('models')}
                 className="underline hover:text-white"
               >
-                Model Settings
+                {t.messages.modelSettings}
               </button>
               <button type="button" onClick={() => setBannerError(null)} className="text-amber-300 hover:text-white">
-                Dismiss
+                {t.common.dismiss}
               </button>
             </div>
           </div>
@@ -1024,7 +1142,7 @@ export default function App() {
             onOpenMemory={() => setMemoryModalOpen(true)}
             onOpenTools={() => setToolsModalOpen(true)}
             onOpenProjects={() => setProjectsModalOpen(true)}
-            onOpenSettings={() => setSettingsModalOpen(true)}
+            onOpenSettings={() => openSettingsAt('general')}
             onScrollToTop={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           />
         ) : (
@@ -1039,7 +1157,7 @@ export default function App() {
                     isSpeaking={speakingMessageId === msg.id}
                     onCopy={(text) => {
                       void navigator.clipboard?.writeText(text);
-                      pushToast('Copied to clipboard', 'neutral');
+                      pushToast(t.common.copied, 'neutral');
                     }}
                     onRegenerate={(id) =>
                       void dispatchChat({ prompt: '', action: 'regenerate', targetMessageId: id })
@@ -1054,10 +1172,10 @@ export default function App() {
                     onRetryTool={(msgId, toolId) => handleRetryTool(msgId, toolId)}
                     onStopProcess={async (pid) => {
                       await localAgentClient.stopProcess(pid);
-                      pushToast('Stopped local process', 'neutral');
+                      pushToast(language === 'ar' ? 'تم إيقاف العملية المحلية' : 'Stopped local process', 'neutral');
                     }}
                     onRetryConnection={() => void refreshOllamaStatus()}
-                    onOpenSettings={() => setSettingsModalOpen(true)}
+                    onOpenSettings={() => openSettingsAt('models')}
                   />
                 ))}
                 <div ref={threadEndRef} />
@@ -1107,26 +1225,39 @@ export default function App() {
         localAgentStatus={localAgentStatus}
         onPairLocalAgent={async (code, url) => {
           await localAgentClient.pair(code, url);
-          pushToast('NOVAIR Local Agent paired', 'lime');
+          pushToast(language === 'ar' ? 'تم اقتران وكيل NOVAIR المحلي' : 'NOVAIR Local Agent paired', 'lime');
         }}
         onDisconnectLocalAgent={() => {
           localAgentClient.disconnect();
-          pushToast('Disconnected Local Agent', 'neutral');
+          pushToast(language === 'ar' ? 'تم قطع الاتصال بالوكيل المحلي' : 'Disconnected Local Agent', 'neutral');
         }}
         onRefreshLocalAgent={async () => {
           await localAgentClient.refreshStatus();
         }}
         onToggleLocalPermission={async (key: AgentPermissionKey, value: boolean) => {
           await localAgentClient.updatePermissions({ [key]: value });
-          pushToast(`${key} ${value ? 'enabled' : 'disabled'}`, 'neutral');
+          pushToast(
+            `${t.activity.permissions[key].label}: ${value ? t.common.enabled : t.common.disabled}`,
+            'neutral',
+          );
         }}
         onAddLocalWorkspace={async (dirPath: string) => {
           await localAgentClient.addWorkspace(dirPath);
-          pushToast('Added permitted workspace directory', 'lime');
+          pushToast(
+            language === 'ar' ? 'تمت إضافة مجلد العمل المصرح به' : 'Added permitted workspace directory',
+            'lime',
+          );
+        }}
+        onRemoveLocalWorkspace={async (dirPath: string) => {
+          await localAgentClient.removeWorkspace(dirPath);
+          pushToast(
+            language === 'ar' ? 'تمت إزالة مجلد العمل المصرح به' : 'Removed permitted workspace directory',
+            'neutral',
+          );
         }}
         onStopLocalProcess={async (pid: string) => {
           await localAgentClient.stopProcess(pid);
-          pushToast('Process stopped', 'neutral');
+          pushToast(language === 'ar' ? 'تم إيقاف العملية' : 'Process stopped', 'neutral');
         }}
         onControlLocalAgentProcess={
           ollamaStatus?.environment === 'local_dev'
@@ -1134,12 +1265,96 @@ export default function App() {
                 const res = await novairApi.controlLocalAgent(action);
                 if (action === 'stop') {
                   localAgentClient.disconnect();
-                  pushToast('Local Agent service stopped', 'neutral');
+                  pushToast(
+                    language === 'ar' ? 'تم إيقاف خدمة الوكيل المحلي' : 'Local Agent service stopped',
+                    'neutral',
+                  );
                 }
                 return res.pairingCode;
               }
             : undefined
         }
+      />
+
+      {/* Full Development Workspace Studio (Files, Preview, Terminal, Browser, Activity) */}
+      <WorkspaceStudio
+        open={studioOpen}
+        onClose={() => setStudioOpen(false)}
+        activeTab={studioTab}
+        onTabChange={setStudioTab}
+        ollamaStatus={ollamaStatus}
+        isRetryingOllama={isRetryingOllama}
+        onRetryConnection={() => void refreshOllamaStatus()}
+        activeModel={activeModel}
+        switchingNotice={switchingNotice}
+        agentMode={agentMode}
+        currentTask={currentTask}
+        activeToolName={activeToolName}
+        recentExecutions={recentExecutions}
+        localAgentStatus={localAgentStatus}
+        activeProjectWorkspacePath={activeProject?.workspacePath ?? null}
+        onPairLocalAgent={async (code, url) => {
+          await localAgentClient.pair(code, url);
+          pushToast(language === 'ar' ? 'تم اقتران وكيل NOVAIR المحلي' : 'NOVAIR Local Agent paired', 'lime');
+        }}
+        onDisconnectLocalAgent={() => {
+          localAgentClient.disconnect();
+          pushToast(language === 'ar' ? 'تم قطع الاتصال بالوكيل المحلي' : 'Disconnected Local Agent', 'neutral');
+        }}
+        onRefreshLocalAgent={async () => {
+          await localAgentClient.refreshStatus();
+        }}
+        onToggleLocalPermission={async (key: AgentPermissionKey, value: boolean) => {
+          await localAgentClient.updatePermissions({ [key]: value });
+          pushToast(
+            `${t.activity.permissions[key].label}: ${value ? t.common.enabled : t.common.disabled}`,
+            'neutral',
+          );
+        }}
+        onAddLocalWorkspace={async (dirPath: string) => {
+          await localAgentClient.addWorkspace(dirPath);
+          pushToast(
+            language === 'ar' ? 'تمت إضافة مجلد العمل المصرح به' : 'Added permitted workspace directory',
+            'lime',
+          );
+        }}
+        onRemoveLocalWorkspace={async (dirPath: string) => {
+          await localAgentClient.removeWorkspace(dirPath);
+          pushToast(
+            language === 'ar' ? 'تمت إزالة مجلد العمل المصرح به' : 'Removed permitted workspace directory',
+            'neutral',
+          );
+        }}
+        onStopLocalProcess={async (pid: string) => {
+          await localAgentClient.stopProcess(pid);
+          pushToast(language === 'ar' ? 'تم إيقاف العملية' : 'Process stopped', 'neutral');
+        }}
+        onControlLocalAgentProcess={
+          ollamaStatus?.environment === 'local_dev'
+            ? async (action) => {
+                const res = await novairApi.controlLocalAgent(action);
+                if (action === 'stop') {
+                  localAgentClient.disconnect();
+                  pushToast(
+                    language === 'ar' ? 'تم إيقاف خدمة الوكيل المحلي' : 'Local Agent service stopped',
+                    'neutral',
+                  );
+                }
+                return res.pairingCode;
+              }
+            : undefined
+        }
+        onAnalyzeErrorInChat={(errorText) => {
+          const promptPrefix =
+            language === 'ar'
+              ? 'حلّل هذه الأخطاء من الطرفية أو المعاينة واشرح السبب الجذري مع خطوات الإصلاح:\n\n'
+              : 'Analyze these terminal/preview errors, explain the root cause, and provide exact fixes:\n\n';
+          setComposerText(`${promptPrefix}\`\`\`\n${errorText}\n\`\`\``);
+          setAgentMode(true);
+          setModelMode('coding');
+          setStudioOpen(false);
+        }}
+        onToast={pushToast}
       />
 
       {/* Modals */}
@@ -1190,7 +1405,16 @@ export default function App() {
         onToggleMemoryEnabled={async (enabled) => {
           const updated = await novairApi.updateSettings({ memoryEnabled: enabled });
           setSettings(updated);
-          pushToast(enabled ? 'Memory context enabled' : 'Memory context paused', 'neutral');
+          pushToast(
+            enabled
+              ? language === 'ar'
+                ? 'تم تفعيل سياق الذاكرة'
+                : 'Memory context enabled'
+              : language === 'ar'
+                ? 'تم إيقاف سياق الذاكرة مؤقتاً'
+                : 'Memory context paused',
+            'neutral',
+          );
         }}
         onToast={pushToast}
       />
@@ -1202,14 +1426,15 @@ export default function App() {
         onUpdateSettings={async (patch) => {
           const updated = await novairApi.updateSettings(patch);
           setSettings(updated);
-          pushToast('Tool policy updated', 'lime');
+          pushToast(language === 'ar' ? 'تم تحديث سياسة الأدوات' : 'Tool policy updated', 'lime');
         }}
         agentMode={agentMode}
         onEnableAgentMode={() => {
           setAgentMode(true);
           setActivityOpen(true);
-          pushToast('Autonomous Agent Mode enabled', 'pink');
+          pushToast(language === 'ar' ? 'تم تفعيل وضع الوكيل المستقل' : 'Autonomous Agent Mode enabled', 'pink');
         }}
+        onOpenAgentPermissions={() => openSettingsAt('tools')}
       />
 
       <ProjectsModal
@@ -1240,6 +1465,14 @@ export default function App() {
         }}
         ollamaStatus={ollamaStatus}
         onRefreshOllama={() => refreshOllamaStatus()}
+        initialSection={settingsSection}
+        localAgentStatus={localAgentStatus}
+        activeProjectWorkspacePath={activeProject?.workspacePath ?? null}
+        onToggleLocalPermission={async (key: AgentPermissionKey, value: boolean) => {
+          await localAgentClient.updatePermissions({ [key]: value });
+          pushToast(`${key} ${value ? 'enabled' : 'disabled'}`, 'neutral');
+        }}
+        onOpenLocalAgentPanel={() => setActivityOpen(true)}
       />
 
       <ToastContainer

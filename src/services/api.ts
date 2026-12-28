@@ -1,7 +1,10 @@
 import type {
   AgentTask,
   AttachmentItem,
+  BatchEditOperation,
+  BatchEditResult,
   Conversation,
+  FileBackupEntry,
   LocalToolBridgeRequest,
   MemoryEntry,
   MemorySavedPayload,
@@ -13,15 +16,18 @@ import type {
   OllamaErrorCode,
   OllamaStatus,
   PendingApproval,
+  PreviewProjectInfo,
   Project,
   ProjectFile,
   RuntimeEnvironment,
   SearchResults,
   SystemDiagnostics,
+  TerminalSessionInfo,
   ToolCallRecord,
   ToolDefinition,
   ToolExecutionRecord,
   ToolRetryResponse,
+  WorkspaceFileEntry,
 } from '../types/novair';
 import type { LocalToolExecutionPayload } from './localAgentClient';
 
@@ -125,7 +131,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 const TAURI_DEFAULT_SETTINGS: NovairSettings = {
   theme: 'dark',
-  language: 'en',
+  language: 'ar',
   compactMode: false,
   launchOpenLastChat: false,
   ollamaBaseUrl: 'http://localhost:11434',
@@ -322,6 +328,115 @@ export const novairApi = {
       '/api/local-agent/control',
       { method: 'POST', body: JSON.stringify({ action }) },
     ),
+
+  // Workspace File System & Atomic Rollback (Sandboxed server workspace)
+  getWorkspaceTree: (path = '.', maxDepth = 4) =>
+    requestJson<{ root: string; entries: Array<WorkspaceFileEntry & { depth: number }> }>(
+      `/api/workspace/tree?path=${encodeURIComponent(path)}&maxDepth=${maxDepth}`,
+    ),
+  readWorkspaceFile: (path: string) =>
+    requestJson<{ path: string; relativePath: string; content: string; truncated: boolean; sizeBytes: number }>(
+      `/api/workspace/read?path=${encodeURIComponent(path)}`,
+    ),
+  searchWorkspaceNames: (pattern: string) =>
+    requestJson<{ pattern: string; matches: WorkspaceFileEntry[] }>(
+      `/api/workspace/search-names?pattern=${encodeURIComponent(pattern)}`,
+    ),
+  createWorkspaceFile: (path: string, content: string) =>
+    requestJson<{ path: string; relativePath: string; diffPreview: string }>('/api/workspace/create', {
+      method: 'POST',
+      body: JSON.stringify({ path, content }),
+    }),
+  createWorkspaceFolder: (path: string) =>
+    requestJson<{ createdDirectory: string; relativePath: string }>('/api/workspace/mkdir', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+  editWorkspaceFile: (path: string, content: string, search?: string, dryRun = false) =>
+    requestJson<{ path: string; relativePath: string; diffPreview: string; backupPath?: string }>(
+      '/api/workspace/edit',
+      { method: 'POST', body: JSON.stringify({ path, content, search, dryRun }) },
+    ),
+  renameWorkspacePath: (from: string, to: string) =>
+    requestJson<{ movedFrom: string; movedTo: string }>('/api/workspace/rename', {
+      method: 'POST',
+      body: JSON.stringify({ from, to }),
+    }),
+  deleteWorkspacePath: (path: string) =>
+    requestJson<{ deleted: string; backupPath: string | null }>('/api/workspace/delete', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
+  applyWorkspaceBatch: (operations: BatchEditOperation[], reason?: string) =>
+    requestJson<BatchEditResult>('/api/workspace/batch', {
+      method: 'POST',
+      body: JSON.stringify({ operations, reason }),
+    }),
+  rollbackWorkspaceTransaction: (transactionId: string) =>
+    requestJson<{ ok: boolean; transactionId: string; restoredFiles: string[] }>('/api/workspace/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ transactionId }),
+    }),
+  listWorkspaceBackups: () =>
+    requestJson<{
+      backups: FileBackupEntry[];
+      transactions: Array<{ transactionId: string; createdAt: string; reason?: string; files: string[] }>;
+    }>('/api/workspace/backups'),
+  restoreWorkspaceBackup: (backupId: string) =>
+    requestJson<{ ok: boolean; restoredPath: string; backupId: string }>('/api/workspace/restore', {
+      method: 'POST',
+      body: JSON.stringify({ backupId }),
+    }),
+
+  // Live Project Preview Engine
+  listPreviews: () =>
+    requestJson<{
+      running: PreviewProjectInfo[];
+      folders: Array<{ name: string; relativePath: string; template: 'html' | 'react-vite' }>;
+    }>('/api/preview/list'),
+  scaffoldPreviewProject: (input: { name: string; template: 'html' | 'react-vite'; title?: string }) =>
+    requestJson<{ ok: boolean; projectName: string; relativePath: string; filesCreated: string[] }>(
+      '/api/preview/scaffold',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  startPreview: (input: { projectPath: string; name?: string }) =>
+    requestJson<{ ok: boolean; preview: PreviewProjectInfo; sameOriginUrl?: string }>('/api/preview/start', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  stopPreview: (id: string) =>
+    requestJson<{ ok: boolean; preview: PreviewProjectInfo }>('/api/preview/stop', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  restartPreview: (id: string) =>
+    requestJson<{ ok: boolean; preview: PreviewProjectInfo; sameOriginUrl?: string }>('/api/preview/restart', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+
+  // Local Dev Terminal Sessions
+  listServerTerminalSessions: () =>
+    requestJson<{ sessions: Array<TerminalSessionInfo & { history: string[] }>; cloudPreviewBlocked: boolean }>(
+      '/api/terminal/sessions',
+    ),
+  createServerTerminalSession: (input?: { title?: string; cwd?: string }) =>
+    requestJson<{ ok: boolean; session: TerminalSessionInfo }>('/api/terminal/sessions', {
+      method: 'POST',
+      body: JSON.stringify(input ?? {}),
+    }),
+  execInServerTerminalSession: (sessionId: string, commandLine: string, background = false) =>
+    requestJson<{ ok: boolean; session: TerminalSessionInfo; stdout: string; stderr: string }>(
+      `/api/terminal/sessions/${encodeURIComponent(sessionId)}/exec`,
+      { method: 'POST', body: JSON.stringify({ commandLine, background }) },
+    ),
+  stopServerTerminalSession: (sessionId: string) =>
+    requestJson<{ ok: boolean; session: TerminalSessionInfo }>(
+      `/api/terminal/sessions/${encodeURIComponent(sessionId)}/stop`,
+      { method: 'POST' },
+    ),
+  closeServerTerminalSession: (sessionId: string) =>
+    requestJson<{ ok: boolean }>(`/api/terminal/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
 };
 
 export interface ChatStreamCallbacks {
@@ -371,7 +486,7 @@ async function streamChatViaTauriIpc(
   const assistantMsgId = `tauri-asst-${requestId}`;
   const conv: Conversation = {
     id: convId,
-    title: payload.prompt.slice(0, 48) || 'New Conversation',
+    title: payload.prompt.slice(0, 48) || 'محادثة جديدة',
     projectId: null,
     modelMode: payload.modelMode,
     saved: false,
