@@ -1,0 +1,183 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --novair-bg: #070709;
+  --novair-surface: #0f1014;
+  --novair-elevated: #16181f;
+  --novair-hover: #1e212b;
+  --novair-border: #262a36;
+  --novair-border-subtle: #191c25;
+  --novair-text: #f8fafc;
+  --novair-text-secondary: #a1a9b8;
+  --novair-text-muted: #6e7687;
+  --novair-accent: #c8ff2e;
+  --novair-accent-strong: #c8ff2e;
+  --novair-accent-fg: #070709;
+  --novair-pink: #ff4d9d;
+  --novair-pink-soft: rgba(255, 77, 157, 0.14);
+}
+
+html:not(.dark) {
+  --novair-bg: #f9fafc;
+  --novair-surface: #ffffff;
+  --novair-elevated: #f1f4f8;
+  --novair-hover: #e5e9f0;
+  --novair-border: #cbd5e1;
+  --novair-border-subtle: #e2e8f0;
+  --novair-text: #090b10;
+  --novair-text-secondary: #475569;
+  --novair-text-muted: #64748b;
+  --novair-accent: #4d7c0f;
+  --novair-accent-strong: #a3e635;
+  --novair-accent-fg: #090b10;
+  --novair-pink: #db2777;
+  --novair-pink-soft: rgba(219, 39, 119, 0.1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--novair-bg);
+    color: var(--novair-text);
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    letter-spacing: 0.005em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 169, 184, 0.18);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 255, 46, 0.35);
+}
+
+/* Syntax highlight theme harmonized with Jet Black, Electric Lime, and Vibrant Pink */
+.hljs {
+  background: transparent;
+  color: #edf2f7;
+}
+html:not(.dark) .hljs {
+  color: #1e293b;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #6e7687;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst {
+  color: #ff6fb1;
+  font-weight: 500;
+}
+html:not(.dark) .hljs-keyword,
+html:not(.dark) .hljs-selector-tag {
+  color: #be185d;
+}
+.hljs-string,
+.hljs-doctag,
+.hljs-template-tag,
+.hljs-template-variable {
+  color: #c8ff2e;
+}
+html:not(.dark) .hljs-string {
+  color: #4d7c0f;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-attr {
+  color: #fda4af;
+}
+html:not(.dark) .hljs-number,
+html:not(.dark) .hljs-literal,
+html:not(.dark) .hljs-attr {
+  color: #b45309;
+}
+.hljs-title,
+.hljs-section,
+.hljs-function .hljs-title {
+  color: #e2e8f0;
+  font-weight: 600;
+}
+html:not(.dark) .hljs-title,
+html:not(.dark) .hljs-function .hljs-title {
+  color: #0f172a;
+}
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in {
+  color: #93c5fd;
+}
+html:not(.dark) .hljs-type,
+html:not(.dark) .hljs-built_in {
+  color: #1d4ed8;
+}
+
+@keyframes novair-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.streaming-cursor::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background-color: var(--novair-accent);
+  border-radius: 1px;
+  animation: novair-cursor-blink 0.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaming-cursor::after {
+    animation: none;
+  }
+}

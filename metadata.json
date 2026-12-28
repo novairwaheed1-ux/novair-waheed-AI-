@@ -1,0 +1,6 @@
+{
+  "name": "NOVAIR AI",
+  "description": "Personal autonomous AI assistant powered by local Ollama models, SQLite memory, project workspaces, and Tauri 2 for macOS.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
